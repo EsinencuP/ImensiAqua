@@ -3,10 +3,10 @@
 import { useState } from "react";
 import { getTelegram } from "@/lib/client";
 import { audiences, findSlotProblem, TICK_MINUTES, type AdminState, type Audience, type Locale, type Slot } from "@/lib/contracts";
-import { formatMoment } from "@/lib/i18n";
+import { formatDay } from "@/lib/i18n";
 import { weekdayName, type AdminMessages } from "@/lib/i18n-admin";
 import type { RunCommand } from "./AdminApp";
-import { Editor, Field, fieldClass, pillClass, primaryClass } from "./ui";
+import { Editor, Field, fieldClass, pillClass, primaryClass, selectClass } from "./ui";
 
 type Props = { state: AdminState; locale: Locale; a: AdminMessages; run: RunCommand };
 type SavedSlot = AdminState["slots"][number];
@@ -19,7 +19,8 @@ function SlotEditor({ slot, taken, locale, a, run, onClose }: { slot: SavedSlot 
     if (slot) { const { id: _, ...fields } = slot; return fields; }
     const weekday = WEEKDAYS.find((day) => !taken.includes(day)) ?? 1;
     return {
-      weekday, opensAt: "09:00", closesAt: "18:00", reminders: [{ audience: "primary", time: "15:00" }],
+      weekday, opensAt: "09:00", closesAt: "18:00", 
+      reminders: [{ audience: "primary", time: "15:00" }, { audience: "group", time: "16:30" }, { audience: "backup", time: "17:30" }],
       deliveryWeekday: (weekday % 7) + 1, deliveryTime: null, deliveryReminderAt: "09:00",
     };
   });
@@ -55,7 +56,7 @@ function SlotEditor({ slot, taken, locale, a, run, onClose }: { slot: SavedSlot 
       )}
     >
       <Field label={a.weekday}>{(id) => (
-        <select id={id} className={fieldClass} value={draft.weekday} onChange={(e) => {
+        <select id={id} className={selectClass} value={draft.weekday} onChange={(e) => {
           // Delivery keeps its distance from the collection day.
           const weekday = Number(e.target.value);
           set({ weekday, deliveryWeekday: ((draft.deliveryWeekday - draft.weekday + weekday + 6) % 7) + 1 });
@@ -66,12 +67,12 @@ function SlotEditor({ slot, taken, locale, a, run, onClose }: { slot: SavedSlot 
         <Field label={a.closes}>{(id) => <input id={id} type="time" required className={fieldClass} value={draft.closesAt} onChange={(e) => set({ closesAt: e.target.value })} />}</Field>
       </div>
 
-      <fieldset className="flex flex-col gap-2 rounded-[1.75rem] bg-mist p-4">
+      <fieldset className="flex flex-col gap-2 rounded-[1.75rem] bg-mist p-3 sm:p-4">
         <legend className="float-left mb-1 font-semibold">{a.reminders}</legend>
         {draft.reminders.map((reminder, index) => (
-          <div key={index} className="grid grid-cols-[1fr_auto] items-center gap-2 sm:grid-cols-[8rem_1fr_auto]">
+          <div key={index} className="grid grid-cols-[1fr_auto] items-center gap-2 sm:grid-cols-[7.5rem_1fr_auto]">
             <input type="time" step={TICK_SECONDS} required aria-label={a.time} className={fieldClass} value={reminder.time} onChange={(e) => setReminder(index, { time: e.target.value })} />
-            <select aria-label={a.audienceLabel} className={`${fieldClass} order-last col-span-2 mb-2 sm:order-none sm:col-span-1 sm:mb-0`} value={reminder.audience} onChange={(e) => setReminder(index, { audience: e.target.value as Audience })}>
+            <select aria-label={a.audienceLabel} className={`${selectClass} order-last col-span-2 mb-2 sm:order-none sm:col-span-1 sm:mb-0`} value={reminder.audience} onChange={(e) => setReminder(index, { audience: e.target.value as Audience })}>
               {audiences.map((audience) => <option key={audience} value={audience}>{a.audience[audience]}</option>)}
             </select>
             <button type="button" aria-label={a.removeReminder} className="grid size-11 shrink-0 place-items-center rounded-full bg-control" onClick={() => set({ reminders: draft.reminders.filter((_, i) => i !== index) })}>
@@ -86,7 +87,7 @@ function SlotEditor({ slot, taken, locale, a, run, onClose }: { slot: SavedSlot 
 
       <div className="grid grid-cols-2 gap-3">
         <Field label={a.deliveryDay} hint={draft.deliveryWeekday === draft.weekday ? a.deliveryNextWeek : undefined}>{(id) => (
-          <select id={id} className={fieldClass} value={draft.deliveryWeekday} onChange={(e) => set({ deliveryWeekday: Number(e.target.value) })}>{dayOptions([])}</select>
+          <select id={id} className={selectClass} value={draft.deliveryWeekday} onChange={(e) => set({ deliveryWeekday: Number(e.target.value) })}>{dayOptions([])}</select>
         )}</Field>
         <Field label={a.deliveryTime} hint={a.optional}>{(id) => (
           <input id={id} type="time" className={fieldClass} value={draft.deliveryTime ?? ""} onChange={(e) => set({ deliveryTime: e.target.value || null })} />
@@ -121,7 +122,7 @@ function Notifications({ state, a, run }: Omit<Props, "locale">) {
         <>
           <p className="break-words">{a.group(group.title)}</p>
           <Field label={a.groupLanguage}>{(id) => (
-            <select id={id} className={`${fieldClass} max-w-60`} value={group.locale} onChange={async (e) => setError(await run({ action: "saveGroupLocale", locale: e.target.value as Locale }))}>
+            <select id={id} className={`${selectClass} max-w-60`} value={group.locale} onChange={async (e) => setError(await run({ action: "saveGroupLocale", locale: e.target.value as Locale }))}>
               <option value="ru">Русский</option>
               <option value="ro">Română</option>
             </select>
@@ -149,30 +150,55 @@ function Notifications({ state, a, run }: Omit<Props, "locale">) {
   );
 }
 
+/** The next two weeks, where a holiday can be skipped without touching the weekly schedule. */
+function Upcoming({ state, locale, a, run }: Props) {
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <section className="rounded-[1.75rem] bg-sky p-5">
+      <h2 className="text-xl font-bold">{a.upcoming}</h2>
+      {state.upcoming.length === 0 ? <p className="mt-1">{a.noNext}</p> : (
+        <>
+          <p className="mt-1">{a.upcomingHint}</p>
+          <ul className="mt-2">
+            {state.upcoming.map(({ id, orderDate, isSkipped }) => {
+              const day = formatDay(locale, orderDate);
+              return (
+                <li key={id} className="flex items-center justify-between gap-4 border-line not-last:border-b">
+                  <p className="min-w-0 py-2"><span className={isSkipped ? "line-through" : "font-semibold"}>{day}</span>{isSkipped && <span className="block text-sm">{a.skipped}</span>}</p>
+                  <button
+                    type="button" aria-label={`${isSkipped ? a.restore : a.skip}: ${day}`} className="min-h-12 shrink-0 font-semibold underline underline-offset-4"
+                    onClick={async () => setError(await run({ action: "skipCycle", id, skip: !isSkipped }))}
+                  >
+                    {isSkipped ? a.restore : a.skip}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+      {error && <p role="alert" className="text-bad">{error}</p>}
+    </section>
+  );
+}
+
 export function Schedule({ state, locale, a, run }: Props) {
   const [editing, setEditing] = useState<SavedSlot | "new" | null>(null);
-  const [reopenError, setReopenError] = useState<string | null>(null);
-  const now = new Date(state.serverNow);
-  const { current, next, slots } = state;
+  const { slots } = state;
 
   return (
     <div className="flex flex-col gap-4">
-      <section className="rounded-[1.75rem] bg-sky p-5">
-        <p className="text-xl font-bold">{current?.isOpen ? a.openUntil(formatMoment(locale, current.closesAt, now)) : a.closedNow}</p>
-        <p className="mt-1">{next ? a.next(formatMoment(locale, next.opensAt, now)) : a.noNext}</p>
-        {current?.canReopen && (
-          <button type="button" className={`${primaryClass} mt-4`} onClick={async () => setReopenError(await run({ action: "reopenCycle" }))}>{a.reopen}</button>
-        )}
-        {reopenError && <p role="alert" className="mt-2 text-bad">{reopenError}</p>}
-      </section>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <Upcoming state={state} locale={locale} a={a} run={run} />
 
       <Notifications state={state} a={a} run={run} />
+      </div>
 
       {slots.length === 0 && <p className="font-semibold">{a.noSlots}</p>}
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         {slots.map((slot) => (
           <section key={slot.id} className="flex flex-col gap-4 rounded-[1.75rem] bg-mist p-5">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <h2 className="text-xl font-bold">{weekdayName(locale, slot.weekday)}</h2>
               <button type="button" className="min-h-11 rounded-full bg-control px-4 font-semibold" onClick={() => setEditing(slot)}>{a.edit}</button>
             </div>

@@ -16,7 +16,7 @@ function ViewSwitch({ view, t }: { view: "order" | "admin"; t: Messages }) {
   useEffect(() => setSearch(window.location.search), []);
   const items = [{ id: "order", href: "/", label: t.viewOrder }, { id: "admin", href: "/admin", label: t.viewAdmin }] as const;
   return (
-    <nav className="mt-3 flex rounded-full border border-line p-0.5">
+    <nav className="mt-3 flex max-w-xl rounded-full border border-line p-0.5">
       {items.map(({ id, href, label }) => (
         <Link
           key={id}
@@ -73,8 +73,8 @@ export function FailureNotice({ failure, t, onRetry }: { failure: Failure; t: Me
   if (failure.error === "forbidden") return <Notice title={t.adminOnly} />;
   if (failure.error === "unknown_user") {
     return (
-      <Notice title={t.unknownUser}>
-        <p className="text-soft">{t.unknownUserHint}</p>
+      <Notice title={failure.isDisabled ? t.disabledUser : t.unknownUser}>
+        <p className="text-soft">{failure.isDisabled ? t.disabledUserHint : t.unknownUserHint}</p>
         <p className="text-2xl font-semibold tabular-nums select-all">{failure.telegramId}</p>
       </Notice>
     );

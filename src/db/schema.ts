@@ -77,6 +77,8 @@ export const cycles = pgTable("cycles", {
   deliveryTime: text("delivery_time"),
   deliveryReminderAt: text("delivery_reminder_at"),
   reminders: jsonb("reminders").$type<Reminder[]>().notNull().default([]),
+  /** Set by an administrator when the supplier will not come; the office chat gets no delivery reminder. */
+  isDeliveryCancelled: boolean("is_delivery_cancelled").notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [
   check("cycles_closes_after_opens", sql`${t.closesAt} > ${t.opensAt}`),
@@ -97,7 +99,8 @@ export const responses = pgTable("responses", {
   roomId: uuid("room_id").notNull(),
   status: responseStatusEnum("status").notNull(),
   water: integer("water").notNull(),
-  empties: integer("empties").notNull(),
+  /** No longer counted: every full bottle is exchanged for an empty one. Kept for answers saved earlier. */
+  empties: integer("empties").notNull().default(0),
   version: integer("version").notNull().default(1),
   updatedBy: uuid("updated_by").notNull().references(() => employees.id),
   source: responseSourceEnum("source").notNull(),
@@ -115,7 +118,7 @@ export const responseVersions = pgTable("response_versions", {
   version: integer("version").notNull(),
   status: responseStatusEnum("status").notNull(),
   water: integer("water").notNull(),
-  empties: integer("empties").notNull(),
+  empties: integer("empties").notNull().default(0),
   changedBy: uuid("changed_by").notNull().references(() => employees.id),
   source: responseSourceEnum("source").notNull(),
   createdAt: createdAt(),
@@ -125,6 +128,7 @@ export const responseVersions = pgTable("response_versions", {
 export const officeSettings = pgTable("office_settings", {
   id: integer("id").primaryKey().default(1),
   maxWater: integer("max_water").notNull().default(20),
+  /** No longer used, see responses.empties. */
   maxEmpties: integer("max_empties").notNull().default(40),
   groupChatId: bigint("group_chat_id", { mode: "number" }),
   groupTitle: text("group_title"),
@@ -146,6 +150,30 @@ export const notifications = pgTable("notifications", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [index("notifications_cycle_idx").on(t.cycleId)]);
 
+/** People who came without access. The administrator adds them as employees without asking for their Telegram ID. */
+export const newcomers = pgTable("newcomers", {
+  telegramId: bigint("telegram_id", { mode: "number" }).primaryKey(),
+  displayName: text("display_name").notNull(),
+  username: text("username"),
+  locale: localeEnum("locale").notNull(),
+  /** False when they only opened the app: the bot cannot write to them yet. */
+  hasStarted: boolean("has_started").notNull().default(false),
+  isHidden: boolean("is_hidden").notNull().default(false),
+  createdAt: createdAt(),
+});
+
+/** Admin panel access from a browser. A one-time link is exchanged for a session; only hashes are stored. */
+export const webAccess = pgTable("web_access", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  label: text("label").notNull(),
+  /** The access works only while this administrator does. */
+  createdBy: uuid("created_by").notNull().references(() => employees.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  isUsed: boolean("is_used").notNull().default(false),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+});
+
 /** Append-only record of administrator actions. */
 export const auditLog = pgTable("audit_log", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -154,5 +182,7 @@ export const auditLog = pgTable("audit_log", {
   entityId: uuid("entity_id"),
   before: jsonb("before"),
   after: jsonb("after"),
+  /** Name of the browser access used, null for actions made in Telegram. */
+  webAccess: text("web_access"),
   createdAt: createdAt(),
 }, (t) => [index("audit_log_created_idx").on(t.createdAt)]);

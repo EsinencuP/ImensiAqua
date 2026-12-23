@@ -1,6 +1,6 @@
 # Handoff
 
-Increments 1–3 are written; see `TASK.md`. Tests, typecheck and build pass.
+Increments 1–4 are written; see `TASK.md`. Tests, typecheck and build pass.
 
 Key facts:
 
@@ -15,4 +15,4 @@ Release order: `db:migrate`, push, `bot:setup`, Neon function `tick` with a `*/1
 
 Test records in production are named "Тест…"; remove them before launch.
 
-Next: increment 4.
+Next: increment 5. The `empties` and `max_empties` columns are unused; drop them after this release.

@@ -4,7 +4,10 @@ import { z } from "zod";
 const MAX_AGE_SECONDS = 24 * 60 * 60;
 const MAX_CLOCK_SKEW_SECONDS = 60;
 
-const telegramUser = z.object({ id: z.number().int().positive(), first_name: z.string().optional() });
+export const telegramUser = z.object({
+  id: z.number().int().positive(), first_name: z.string().optional(), last_name: z.string().optional(),
+  username: z.string().optional(), language_code: z.string().optional(),
+});
 export type TelegramUser = z.infer<typeof telegramUser>;
 
 function sign(params: URLSearchParams, botToken: string): Buffer {

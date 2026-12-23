@@ -32,13 +32,13 @@ function Step({ sign, label, disabled, onClick }: { sign: "minus" | "plus"; labe
   );
 }
 
-function CountInput({ id, value, disabled, className, onChange }: { id: string; value: number; disabled: boolean; className: string; onChange: (value: number) => void }) {
+function CountInput({ id, value, disabled, onChange }: { id: string; value: number; disabled: boolean; onChange: (value: number) => void }) {
   return (
     <input
       id={id}
       inputMode="numeric"
       autoComplete="off"
-      className={`rounded-xl bg-transparent text-center font-bold tabular-nums ${className}`}
+      className="absolute inset-x-3 top-[42%] h-16 rounded-xl bg-transparent text-center text-5xl font-bold text-navy tabular-nums"
       value={value}
       disabled={disabled}
       onFocus={(event) => event.target.select()}
@@ -76,25 +76,9 @@ export function WaterCounter({ value, max, disabled, t, onChange }: Props) {
             </g>
             <rect x="56" y="2" width="48" height="14" rx="5" fill="var(--outline)" />
           </svg>
-          <CountInput id={id} value={value} disabled={disabled} className="absolute inset-x-3 top-[42%] h-16 text-5xl text-navy" onChange={set} />
+          <CountInput id={id} value={value} disabled={disabled} onChange={set} />
         </div>
         <Step sign="plus" label={`${t.more}: ${t.waterQuestion}`} disabled={disabled || value >= max} onClick={() => set(value + 1)} />
-      </div>
-    </div>
-  );
-}
-
-export function EmptiesCounter({ value, max, disabled, t, onChange }: Props) {
-  const id = useId();
-  const set = (next: number) => onChange(clamp(next, max));
-
-  return (
-    <div role="group" aria-labelledby={`${id}-label`} className="flex items-center gap-3 rounded-[1.75rem] bg-mist py-4 pr-4 pl-5">
-      <label id={`${id}-label`} htmlFor={id} className="flex-1 leading-snug font-semibold">{t.emptiesQuestion}</label>
-      <div className="flex items-center">
-        <Step sign="minus" label={`${t.less}: ${t.emptiesQuestion}`} disabled={disabled || value <= 0} onClick={() => set(value - 1)} />
-        <CountInput id={id} value={value} disabled={disabled} className="h-12 w-13 text-2xl" onChange={set} />
-        <Step sign="plus" label={`${t.more}: ${t.emptiesQuestion}`} disabled={disabled || value >= max} onClick={() => set(value + 1)} />
       </div>
     </div>
   );

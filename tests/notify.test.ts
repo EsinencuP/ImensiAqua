@@ -37,11 +37,11 @@ const telegram: Telegram = {
 const tick = async (now: Date) => { sent = []; await runTick(db, now, telegram, "https://app.test/"); return sent; };
 const to = (chatId: number) => sent.filter((message) => message.chatId === chatId).map(({ text }) => text);
 
-async function answer(telegramId: number, number: string, water: number, empties: number, now: Date) {
+async function answer(telegramId: number, number: string, water: number, now: Date) {
   const employee = await findEmployee(db, telegramId);
   const state = await getState(db, employee, now);
   const room = state.rooms.find((r) => r.number === number)!;
-  await saveResponse(db, employee, { cycleId: state.cycle!.id, roomId: room.id }, { action: "submit", water, empties, expectedVersion: room.response.version }, () => now);
+  await saveResponse(db, employee, { cycleId: state.cycle!.id, roomId: room.id }, { action: "submit", water, expectedVersion: room.response.version }, () => now);
 }
 
 beforeAll(async () => { await migrate(drizzle(client), { migrationsFolder: "drizzle" }); });
@@ -74,12 +74,12 @@ describe("runTick", () => {
 
   it("reminds only people whose rooms have not answered, in one message each", async () => {
     await tick(at("09:00"));
-    await answer(ION, "103", 0, 0, at("10:00"));
+    await answer(ION, "103", 0, at("10:00"));
     await tick(at("15:00"));
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ chatId: ANA, text: expect.stringMatching(/101, 102 încă nu au răspuns/), button: { web_app: { url: "https://app.test/" } } });
 
-    await answer(ANA, "102", 2, 1, at("16:00"));
+    await answer(ANA, "102", 2, at("16:00"));
     await tick(at("16:30"));
     expect(sent.map(({ chatId }) => chatId)).toEqual([GROUP]);
     expect(sent[0]!.text).toContain("не ответили кабинеты: 101.");
@@ -96,12 +96,12 @@ describe("runTick", () => {
 
   it("publishes totals after closing and keeps a refusal apart from silence", async () => {
     await tick(at("09:00"));
-    await answer(ANA, "101", 3, 2, at("10:00"));
-    await answer(ANA, "102", 0, 0, at("10:00"));
+    await answer(ANA, "101", 3, at("10:00"));
+    await answer(ANA, "102", 0, at("10:00"));
     await tick(at("18:00"));
     expect(to(GROUP)).toHaveLength(1);
     const [text] = to(GROUP);
-    for (const part of ["24.12.2026", "3 бутыли", "Пустых к возврату: 2", "2 из 3", "Кабинет 101: вода 3, пустые 2", "Вода не нужна: 102", "Нет ответа: 103"]) expect(text).toContain(part);
+    for (const part of ["24.12.2026", "3 бутыли", "2 из 3", "Кабинет 101: 3", "Вода не нужна: 102", "Нет ответа: 103"]) expect(text).toContain(part);
     expect(await tick(at("18:15"))).toEqual([]);
   });
 
@@ -118,14 +118,53 @@ describe("runTick", () => {
     expect(to(GROUP)).toEqual([expect.stringContaining("Предварительные итоги")]);
   });
 
-  it("reminds about empties on the delivery day only when something was requested", async () => {
+  it("asks each room for as many empties as it ordered, and only then", async () => {
     await tick(at("09:00"));
     expect(await tick(at("09:00", "2026-12-25"))).toEqual([]);
     await db.update(s.cycles).set({ status: "open" }).where(eq(s.cycles.orderDate, "2026-12-24"));
-    await answer(ANA, "101", 1, 0, at("10:00"));
+    await answer(ANA, "101", 1, at("10:00"));
     await tick(at("09:00", "2026-12-25"));
-    expect(to(GROUP)).toEqual([expect.stringContaining("Сегодня доставка воды, ориентировочно в 10:00")]);
+    expect(to(GROUP)).toEqual([expect.stringMatching(/Сегодня доставка воды, ориентировочно в 10:00[^]*Кабинет 101: 1$/)]);
     expect(await tick(at("09:15", "2026-12-25"))).toEqual([]);
+  });
+
+  it("sends corrected totals once when an administrator fixes an answer after closing", async () => {
+    await tick(at("09:00"));
+    await answer(ANA, "101", 3, at("10:00"));
+    await tick(at("18:00"));
+    const admin = await findEmployee(db, ADMIN);
+    const fix = async (number: string, water: number, now: Date) => {
+      const room = (await getAdminState(db, admin, now)).current!.rooms.find((r) => r.number === number)!;
+      await runAdminCommand(db, admin, { action: "answerForRoom", roomId: room.id, water, expectedVersion: room.response.version }, now);
+    };
+    await fix("101", 5, at("18:05"));
+    await fix("103", 1, at("18:06"));
+    await tick(at("18:15"));
+    expect(to(GROUP)).toEqual([expect.stringMatching(/Исправленные итоги[^]*6 бутылей[^]*Кабинет 101: 5\nКабинет 103: 1/)]);
+    expect(await tick(at("18:30"))).toEqual([]);
+  });
+
+  it("does not repeat totals when the correction came before they were published", async () => {
+    await tick(at("09:00"));
+    const admin = await findEmployee(db, ADMIN);
+    await db.update(s.cycles).set({ status: "closed" }).where(eq(s.cycles.orderDate, "2026-12-24"));
+    const { id: roomId } = (await getAdminState(db, admin, at("18:01"))).current!.rooms[0]!;
+    await runAdminCommand(db, admin, { action: "answerForRoom", roomId, water: 2, expectedVersion: 0 }, at("18:01"));
+    await tick(at("18:15"));
+    expect(to(GROUP)).toEqual([expect.stringContaining("Предварительные итоги")]);
+    expect(await tick(at("18:30"))).toEqual([]);
+  });
+
+  it("stays silent about a cancelled delivery and on a skipped day", async () => {
+    const admin = await findEmployee(db, ADMIN);
+    await tick(at("09:00"));
+    await answer(ANA, "101", 2, at("10:00"));
+    await tick(at("18:00"));
+    const state = await getAdminState(db, admin, at("19:00"));
+    await runAdminCommand(db, admin, { action: "setDelivery", id: state.current!.id, cancelled: true }, at("19:00"));
+    await runAdminCommand(db, admin, { action: "skipCycle", id: state.upcoming[0]!.id, skip: true }, at("19:00"));
+    expect(await tick(at("09:00", "2026-12-25"))).toEqual([]);
+    for (const time of ["09:00", "15:00", "16:30", "17:30", "18:00"]) expect(await tick(at(time, "2026-12-31"))).toEqual([]);
   });
 
   it("tells administrators who could not be reached, once", async () => {

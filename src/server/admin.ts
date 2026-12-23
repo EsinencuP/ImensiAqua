@@ -1,12 +1,20 @@
-import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, notExists, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import * as s from "@/db/schema";
-import { TICK_MINUTES, type AdminCommand, type AdminState } from "@/lib/contracts";
+import { TICK_MINUTES, type AdminCommand, type AdminState, type Placement } from "@/lib/contracts";
 import { isoWeekday, officeDate } from "@/lib/office-time";
 import { AppError } from "./errors";
 import type { TelegramUser } from "./init-data";
-import { findCurrentCycle, getLimits, type Employee } from "./ordering";
+import { findCurrentCycle, getLimits, saveResponse, toView, type Employee } from "./ordering";
 import { lockSchedule, planCycle, syncCycles } from "./schedule";
+
+export type Assignment = { employeeId: string; roomNumber: string; kind: "primary" | "backup" };
+type CommandOptions = {
+  /** Name of the browser access; null when the administrator acts in Telegram. */
+  webLabel?: string | null;
+  /** Receives people who have just become responsible for a room. */
+  onAssigned?: (assignments: Assignment[]) => Promise<void>;
+};
 
 /** The only way to become an administrator without another one: a Telegram ID set in the server environment. */
 export async function ensureFirstAdmin(db: Db, user: TelegramUser, configuredId: string | undefined): Promise<void> {
@@ -34,18 +42,41 @@ async function findReopening(db: Db, now: Date) {
   return closesAt > now ? { cycle, closesAt } : null;
 }
 
-export async function getAdminState(db: Db, employee: Employee, now: Date): Promise<AdminState> {
+async function getAnswers(db: Db, cycleId: string) {
+  const rows = await db.select({
+    id: s.rooms.id, number: s.rooms.number, response: s.responses, answeredBy: s.employees.displayName,
+  }).from(s.cycleRooms)
+    .innerJoin(s.rooms, eq(s.rooms.id, s.cycleRooms.roomId))
+    .leftJoin(s.responses, and(eq(s.responses.cycleId, s.cycleRooms.cycleId), eq(s.responses.roomId, s.cycleRooms.roomId)))
+    .leftJoin(s.employees, eq(s.employees.id, s.responses.updatedBy))
+    .where(and(eq(s.cycleRooms.cycleId, cycleId), isNull(s.cycleRooms.excludedReason)));
+  return rows
+    .map(({ response, ...room }) => ({ ...room, response: toView(response ?? undefined) }))
+    .sort((a, b) => a.number.localeCompare(b.number, "ru", { numeric: true }));
+}
+
+export async function getAdminState(db: Db, employee: Employee, now: Date, webLabel: string | null = null): Promise<AdminState> {
   assertAdmin(employee);
-  const [slots, rooms, people, assignments] = await Promise.all([
+  const [slots, rooms, people, assignments, current, upcoming, [office], newcomers, access, limits, reopening] = await Promise.all([
     db.select().from(s.scheduleSlots).orderBy(asc(s.scheduleSlots.weekday)),
     db.select().from(s.rooms),
     db.select().from(s.employees).orderBy(asc(s.employees.displayName)),
     db.select().from(s.roomAssignments),
+    findCurrentCycle(db),
+    db.select().from(s.cycles).where(and(
+      inArray(s.cycles.status, ["planned", "cancelled"]), gt(s.cycles.opensAt, now), gte(s.cycles.orderDate, officeDate(now)),
+    )).orderBy(asc(s.cycles.opensAt)),
+    db.select().from(s.officeSettings),
+    db.select().from(s.newcomers).where(and(
+      eq(s.newcomers.isHidden, false),
+      notExists(db.select({ id: s.employees.id }).from(s.employees).where(eq(s.employees.telegramId, s.newcomers.telegramId))),
+    )).orderBy(desc(s.newcomers.createdAt)).limit(100),
+    webLabel === null
+      ? db.select().from(s.webAccess).where(gt(s.webAccess.expiresAt, now)).orderBy(asc(s.webAccess.createdAt)) : null,
+    getLimits(db),
+    findReopening(db, now),
   ]);
-  const current = await findCurrentCycle(db);
-  const [next] = await db.select().from(s.cycles)
-    .where(and(eq(s.cycles.status, "planned"), gt(s.cycles.opensAt, now))).orderBy(asc(s.cycles.opensAt)).limit(1);
-  const [office] = await db.select().from(s.officeSettings);
+  const next = upcoming.find(({ status }) => status === "planned");
   const view = (cycle: typeof s.cycles.$inferSelect) => ({
     opensAt: cycle.opensAt.toISOString(), closesAt: cycle.closesAt.toISOString(),
     deliveryDate: cycle.deliveryDate, deliveryTime: cycle.deliveryTime,
@@ -66,13 +97,18 @@ export async function getAdminState(db: Db, employee: Employee, now: Date): Prom
         };
       }),
     people: people.map(({ createdAt: _, preferredRoomId: __, ...person }) => person),
-    limits: await getLimits(db),
+    limits,
     current: current ? {
       ...view(current),
+      id: current.id, orderDate: current.orderDate, isDeliveryCancelled: current.isDeliveryCancelled,
+      rooms: await getAnswers(db, current.id),
       isOpen: current.status === "open" && now < current.closesAt,
-      canReopen: (await findReopening(db, now))?.cycle.id === current.id,
+      canReopen: reopening?.cycle.id === current.id,
     } : null,
     next: next ? view(next) : null,
+    upcoming: upcoming.map(({ id, orderDate, status }) => ({ id, orderDate: orderDate!, isSkipped: status === "cancelled" })),
+    newcomers: newcomers.map(({ telegramId, displayName, username, locale }) => ({ telegramId, displayName, username, locale })),
+    webAccess: access && access.map(({ id, label, isUsed, expiresAt }) => ({ id, label, isUsed, expiresAt: expiresAt.toISOString() })),
     notifications: {
       isRunning: !!office?.lastTickAt && +now - +office.lastTickAt < TICK_STALE_MS,
       botUsername: office?.botUsername ?? null,
@@ -84,21 +120,56 @@ export async function getAdminState(db: Db, employee: Employee, now: Date): Prom
 const isUniqueViolation = (error: unknown): boolean =>
   error instanceof Error && ((error as { code?: unknown }).code === "23505" || isUniqueViolation(error.cause));
 
-export async function runAdminCommand(db: Db, employee: Employee, command: AdminCommand, now: Date): Promise<AdminState> {
+export async function runAdminCommand(
+  db: Db, employee: Employee, command: AdminCommand, now: Date, { webLabel = null, onAssigned }: CommandOptions = {},
+): Promise<AdminState> {
   assertAdmin(employee);
+  let assigned: Assignment[] | void;
   try {
-    await db.transaction((tx) => apply(tx, employee, command, now));
+    assigned = await db.transaction((tx) => apply(tx, employee, command, now, webLabel));
   } catch (error) {
     throw isUniqueViolation(error) ? new AppError("duplicate") : error;
   }
   await syncCycles(db, now);
-  return getAdminState(db, employee, now);
+  if (assigned?.length) await onAssigned?.(assigned);
+  return getAdminState(db, employee, now, webLabel);
 }
 
-async function apply(tx: Db, employee: Employee, command: AdminCommand, now: Date): Promise<void> {
+/** The running collection follows the directory: a new room can answer, a disabled one is not awaited. */
+async function joinOpenCycle(tx: Db, roomId: string) {
+  const [open] = await tx.select({ id: s.cycles.id }).from(s.cycles).where(eq(s.cycles.status, "open"));
+  if (!open) return;
+  await tx.insert(s.cycleRooms).values({ cycleId: open.id, roomId }).onConflictDoUpdate({
+    target: [s.cycleRooms.cycleId, s.cycleRooms.roomId], set: { excludedReason: null },
+  });
+}
+
+/** Adds a person to a room. A new main person moves the previous one to backup, so nobody loses access. */
+async function place(
+  tx: Db, actor: Employee, person: Employee, { number, kind }: Placement, audit: (id: string, before: unknown, after: unknown) => Promise<unknown>,
+): Promise<Assignment[]> {
+  let [room] = await tx.select().from(s.rooms).where(sql`lower(${s.rooms.number}) = lower(${number})`);
+  if (room && !room.isActive) throw new AppError("room_disabled");
+  if (!room) {
+    [room] = await tx.insert(s.rooms).values({ number }).returning();
+    await joinOpenCycle(tx, room!.id);
+  }
+  const roomId = room!.id;
+  const before = await tx.select().from(s.roomAssignments).where(eq(s.roomAssignments.roomId, roomId));
+  if (kind === "primary") {
+    await tx.update(s.roomAssignments).set({ kind: "backup" }).where(and(eq(s.roomAssignments.roomId, roomId), eq(s.roomAssignments.kind, "primary")));
+  }
+  await tx.insert(s.roomAssignments).values({ roomId, employeeId: person.id, kind })
+    .onConflictDoUpdate({ target: [s.roomAssignments.employeeId, s.roomAssignments.roomId], set: { kind } });
+  await audit(roomId, { assignments: before }, { number: room!.number, employeeId: person.id, kind });
+  const isNew = !before.some(({ employeeId }) => employeeId === person.id);
+  return isNew && person.id !== actor.id ? [{ employeeId: person.id, roomNumber: room!.number, kind }] : [];
+}
+
+async function apply(tx: Db, employee: Employee, command: AdminCommand, now: Date, webLabel: string | null): Promise<Assignment[] | void> {
   await lockSchedule(tx);
   const audit = (entityId: string | null, before: unknown, after: unknown) =>
-    tx.insert(s.auditLog).values({ actorId: employee.id, action: command.action, entityId, before: before ?? null, after: after ?? null });
+    tx.insert(s.auditLog).values({ actorId: employee.id, action: command.action, entityId, before: before ?? null, after: after ?? null, webAccess: webLabel });
 
   switch (command.action) {
     case "saveSlot": {
@@ -135,20 +206,18 @@ async function apply(tx: Db, employee: Employee, command: AdminCommand, now: Dat
         })));
       }
 
-      // The running collection follows the directory: a new room can answer, a disabled one is not awaited.
       const [open] = await tx.select({ id: s.cycles.id }).from(s.cycles).where(eq(s.cycles.status, "open"));
-      if (open && room.isActive) {
-        await tx.insert(s.cycleRooms).values({ cycleId: open.id, roomId: room.id }).onConflictDoUpdate({
-          target: [s.cycleRooms.cycleId, s.cycleRooms.roomId], set: { excludedReason: null },
-        });
-      } else if (open) {
+      if (room.isActive) await joinOpenCycle(tx, room.id);
+      else if (open) {
         await tx.update(s.cycleRooms).set({ excludedReason: "room_disabled" }).where(and(
           eq(s.cycleRooms.cycleId, open.id), eq(s.cycleRooms.roomId, room.id),
           sql`not exists (select 1 from ${s.responses} where ${s.responses.cycleId} = ${open.id} and ${s.responses.roomId} = ${room.id} and ${s.responses.status} = 'submitted')`,
         ));
       }
       await audit(room.id, before && { ...before, assignments: removed }, { ...room, primaryId, backupIds });
-      return;
+      if (!room.isActive) return;
+      return people.filter((id) => id !== employee.id && !removed.some(({ employeeId }) => employeeId === id))
+        .map((id) => ({ employeeId: id, roomNumber: room.number, kind: id === primaryId ? "primary" : "backup" }));
     }
     case "savePerson": {
       const { person } = command;
@@ -156,17 +225,46 @@ async function apply(tx: Db, employee: Employee, command: AdminCommand, now: Dat
         throw new AppError("self_lockout");
       }
       const [before] = command.id ? await tx.select().from(s.employees).where(eq(s.employees.id, command.id)) : [];
-      // Another Telegram account has not started the bot yet.
-      const connection = before && before.telegramId !== person.telegramId ? { botConnected: false } : {};
+      // Otherwise a revoked browser access could come back through an administrator it had created.
+      const isAdminChange = before?.role === "admin"
+        ? person.role !== "admin" || person.telegramId !== before.telegramId || person.isActive !== before.isActive
+        : person.role === "admin";
+      if (webLabel !== null && isAdminChange) throw new AppError("telegram_only");
+      const [started] = await tx.select().from(s.newcomers).where(eq(s.newcomers.telegramId, person.telegramId));
+      const connection = before?.telegramId === person.telegramId ? {} : { botConnected: started?.hasStarted ?? false };
       const [after] = command.id
         ? await tx.update(s.employees).set({ ...person, ...connection }).where(eq(s.employees.id, command.id)).returning()
-        : await tx.insert(s.employees).values(person).returning();
+        : await tx.insert(s.employees).values({ ...person, ...connection }).returning();
       if (!after) throw new AppError("invalid");
       await audit(after.id, before, after);
+      return command.placement ? place(tx, employee, after, command.placement, audit) : undefined;
+    }
+    case "answerForRoom": {
+      const { roomId, water, expectedVersion } = command;
+      const cycle = await findCurrentCycle(tx);
+      if (!cycle) throw new AppError("closed");
+      const saved = await saveResponse(tx, employee, { cycleId: cycle.id, roomId }, { action: "submit", water, expectedVersion }, () => now, "admin");
+      await audit(roomId, { version: expectedVersion }, { cycleId: cycle.id, ...saved });
+      return;
+    }
+    case "skipCycle": {
+      const [from, to] = command.skip ? ["planned", "cancelled"] as const : ["cancelled", "planned"] as const;
+      const [after] = await tx.update(s.cycles).set({ status: to })
+        .where(and(eq(s.cycles.id, command.id), eq(s.cycles.status, from), gt(s.cycles.opensAt, now))).returning();
+      if (!after) throw new AppError("invalid");
+      await audit(after.id, { status: from }, { status: to, orderDate: after.orderDate });
+      return;
+    }
+    case "setDelivery": {
+      const values = { isDeliveryCancelled: command.cancelled };
+      const [after] = await tx.update(s.cycles).set(values)
+        .where(and(eq(s.cycles.id, command.id), inArray(s.cycles.status, ["open", "closed"]))).returning();
+      if (!after) throw new AppError("invalid");
+      await audit(after.id, null, values);
       return;
     }
     case "saveLimits": {
-      const values = { maxWater: command.limits.water, maxEmpties: command.limits.empties };
+      const values = { maxWater: command.limits.water };
       const before = await getLimits(tx);
       await tx.insert(s.officeSettings).values({ id: 1, ...values }).onConflictDoUpdate({ target: s.officeSettings.id, set: values });
       await audit(null, before, command.limits);
@@ -177,6 +275,16 @@ async function apply(tx: Db, employee: Employee, command: AdminCommand, now: Dat
       const values = { groupLocale: command.locale };
       await tx.insert(s.officeSettings).values({ id: 1, ...values }).onConflictDoUpdate({ target: s.officeSettings.id, set: values });
       await audit(null, before, values);
+      return;
+    }
+    case "hideNewcomer": {
+      await tx.update(s.newcomers).set({ isHidden: true }).where(eq(s.newcomers.telegramId, command.telegramId));
+      return;
+    }
+    case "revokeAccess": {
+      if (webLabel !== null) throw new AppError("telegram_only");
+      const [before] = await tx.delete(s.webAccess).where(eq(s.webAccess.id, command.id)).returning({ label: s.webAccess.label });
+      if (before) await audit(command.id, before, null);
       return;
     }
     case "reopenCycle": {

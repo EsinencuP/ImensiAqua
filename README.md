@@ -30,3 +30,9 @@ The Neon Function `tick` (`functions/tick`) calls `/api/tick` every 15 minutes. 
 The function needs `TICK_URL` (`https://<site>/api/tick`) and `TICK_SECRET`. The secret is derived from the bot token: after changing the token, run `npm run bot:setup -- https://<site> --print-tick-secret` and update `TICK_SECRET` in the function.
 
 An administrator connects the office chat by adding the bot to it, or by sending `/start@<bot>` there to move messages to another chat.
+
+## Browser access
+
+Administrators create a sign-in link in Telegram (People, "Вход с компьютера"). The link works once within 3 days and becomes a 90-day session in a `__Host-` cookie; the database stores only hashes. A session acts for the administrator who created it, ends together with them, and cannot create links or change administrators. Only `/api/admin` accepts it.
+
+To see the panel this way in development, open `/admin?user=web`.

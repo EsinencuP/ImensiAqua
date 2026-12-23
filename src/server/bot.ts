@@ -6,29 +6,35 @@ import * as s from "@/db/schema";
 import type { Locale } from "@/lib/contracts";
 import { ensureFirstAdmin } from "./admin";
 import { botMessages } from "./bot-messages";
+import { telegramUser, type TelegramUser } from "./init-data";
+import { guessLocale, registerNewcomer } from "./newcomers";
+import { appButton, type Telegram } from "./telegram";
 import { webhookSecret } from "./webhook-secret";
 
-const sender = z.object({ id: z.number().int().positive(), first_name: z.string().optional(), language_code: z.string().optional() });
 const groupChat = z.object({ id: z.number(), type: z.enum(["group", "supergroup"]), title: z.string().default("") });
 const startText = z.string().regex(/^\/start(@\w+)?(\s|$)/);
 
-const privateStart = z.object({ message: z.object({ text: startText, chat: z.object({ id: z.number(), type: z.literal("private") }), from: sender }) });
-const groupStart = z.object({ message: z.object({ text: startText, chat: groupChat, from: sender }) });
-const membership = z.object({ my_chat_member: z.object({ chat: groupChat, from: sender, new_chat_member: z.object({ status: z.string() }) }) });
+/** Any text, not only /start: people may write their order here and must not think it was accepted. */
+const privateText = z.object({ message: z.object({ text: z.string(), chat: z.object({ id: z.number(), type: z.literal("private") }), from: telegramUser }) });
+const groupStart = z.object({ message: z.object({ text: startText, chat: groupChat, from: telegramUser }) });
+const membership = z.object({ my_chat_member: z.object({ chat: groupChat, from: telegramUser, new_chat_member: z.object({ status: z.string() }) }) });
 const migration = z.object({ message: z.object({ chat: z.object({ id: z.number() }), migrate_to_chat_id: z.number() }) });
 
-type Sender = z.infer<typeof sender>;
 type GroupChat = z.infer<typeof groupChat>;
 
 const TEXT = {
   ru: {
     welcome: "Здравствуйте! Здесь можно заказать воду для вашего кабинета.",
-    unknown: (id: number) => `У вас пока нет доступа. Передайте администратору ваш Telegram ID: ${id}`,
+    useApp: "Здесь заявки не принимаются. Откройте приложение и укажите, сколько нужно воды.",
+    unknown: (id: number) => `Администратор увидит, что вы ждёте доступа, и добавит вас. Я напишу, когда вас назначат в кабинет.\n\nВаш Telegram ID: ${id}`,
+    disabled: (id: number) => `Ваш доступ закрыт. Если это ошибка, напишите администратору. Ваш Telegram ID: ${id}`,
     failed: "Сервис временно недоступен. Попробуйте ещё раз через несколько минут.",
   },
   ro: {
     welcome: "Bună ziua! Aici puteți comanda apă pentru biroul dumneavoastră.",
-    unknown: (id: number) => `Încă nu aveți acces. Transmiteți administratorului ID-ul dumneavoastră Telegram: ${id}`,
+    useApp: "Aici nu se primesc cereri. Deschideți aplicația și indicați câtă apă este necesară.",
+    unknown: (id: number) => `Administratorul va vedea că așteptați acces și vă va adăuga. Vă scriu când veți fi atribuit unui birou.\n\nID-ul dumneavoastră Telegram: ${id}`,
+    disabled: (id: number) => `Accesul dumneavoastră este închis. Dacă este o greșeală, scrieți administratorului. ID-ul dumneavoastră Telegram: ${id}`,
     failed: "Serviciul este temporar indisponibil. Încercați din nou peste câteva minute.",
   },
 } satisfies Record<Locale, unknown>;
@@ -40,12 +46,12 @@ export function isFromTelegram(request: Request, botToken: string): boolean {
 }
 
 const reply = (chatId: number, text: string, extra: object = {}) => ({ method: "sendMessage", chat_id: chatId, text, ...extra });
-type Options = { getDb: () => Promise<Db>; appUrl: string; firstAdminId: string | undefined };
+type Options = { getDb: () => Promise<Db>; appUrl: string; firstAdminId: string | undefined; telegram: Telegram };
 
 /** Returns a Bot API method for the webhook response body, or null when the update needs no answer. */
 export async function answerUpdate(update: unknown, options: Options) {
-  const start = privateStart.safeParse(update);
-  if (start.success) return answerStart(start.data.message.chat.id, start.data.message.from, options);
+  const personal = privateText.safeParse(update);
+  if (personal.success) return answerPerson(personal.data.message.chat.id, personal.data.message.text, personal.data.message.from, options);
 
   const command = groupStart.safeParse(update);
   if (command.success) return connectGroup(await options.getDb(), command.data.message.chat, command.data.message.from, true);
@@ -69,25 +75,28 @@ export async function answerUpdate(update: unknown, options: Options) {
   return null;
 }
 
-async function answerStart(chatId: number, from: Sender, { getDb, appUrl, firstAdminId }: Options) {
-  const guessed: Locale = from.language_code?.startsWith("ro") ? "ro" : "ru";
+async function answerPerson(chatId: number, text: string, from: TelegramUser, options: Options) {
+  const { getDb, appUrl, firstAdminId } = options;
+  const guessed = guessLocale(from);
   try {
     const db = await getDb();
     await ensureFirstAdmin(db, from, firstAdminId);
     const [employee] = await db.update(s.employees).set({ botConnected: true })
-      .where(and(eq(s.employees.telegramId, from.id), eq(s.employees.isActive, true))).returning();
+      .where(eq(s.employees.telegramId, from.id)).returning();
+    if (!employee) await registerNewcomer(db, from, true, options.telegram, appUrl);
+    if (employee && !employee.isActive) return reply(chatId, TEXT[employee.locale].disabled(from.id));
     if (!employee) return reply(chatId, TEXT[guessed].unknown(from.id));
-    return reply(chatId, TEXT[employee.locale].welcome, {
-      reply_markup: { inline_keyboard: [[{ text: botMessages[employee.locale].openApp, web_app: { url: appUrl } }]] },
+    return reply(chatId, startText.safeParse(text).success ? TEXT[employee.locale].welcome : TEXT[employee.locale].useApp, {
+      reply_markup: { inline_keyboard: [[appButton(botMessages[employee.locale].openApp, appUrl)]] },
     });
   } catch (error) {
-    console.error("Bot could not answer /start", error);
+    console.error("Bot could not answer a private message", error);
     return reply(chatId, TEXT[guessed].failed);
   }
 }
 
 /** Only an administrator can choose the office chat. Being added elsewhere does not move messages; an explicit /start does. */
-async function connectGroup(db: Db, chat: GroupChat, from: Sender, isExplicit: boolean) {
+async function connectGroup(db: Db, chat: GroupChat, from: TelegramUser, isExplicit: boolean) {
   const [admin] = await db.select().from(s.employees)
     .where(and(eq(s.employees.telegramId, from.id), eq(s.employees.role, "admin"), eq(s.employees.isActive, true)));
   if (!admin) return null;

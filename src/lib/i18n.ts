@@ -10,9 +10,7 @@ function plural(locale: Locale, count: number, forms: Forms): string {
 }
 
 const ruBottles = (n: number) => plural("ru", n, { one: "бутыль", few: "бутыли", other: "бутылей" });
-const ruEmpties = (n: number) => plural("ru", n, { one: "пустая", few: "пустые", other: "пустых" });
 const roBottles = (n: number) => plural("ro", n, { one: "bidon", few: "bidoane", other: "de bidoane" });
-const roEmpties = (n: number) => plural("ro", n, { one: "bidon gol", few: "bidoane goale", other: "de bidoane goale" });
 
 const ru = {
   room: "Кабинет",
@@ -29,7 +27,6 @@ const ru = {
   viewAdmin: "Управление",
   adminOnly: "Этот раздел доступен только администраторам",
   waterQuestion: "Сколько бутылей воды нужно?",
-  emptiesQuestion: "Сколько пустых бутылей вернёте?",
   less: "Меньше",
   more: "Больше",
   noAnswer: "Кабинет ещё не ответил",
@@ -37,10 +34,9 @@ const ru = {
   accepted: "Заявка принята",
   answered: "Ответ принят",
   water: ruBottles,
-  empties: (n: number) => `${ruEmpties(n)} к возврату`,
   noWater: "Вода не нужна",
-  returnsOnly: (n: number) => `Вода не нужна, вернуть ${plural("ru", n, { one: "пустую", few: "пустые", other: "пустых" })}`,
-  office: "Заявка уходит в офис. Общий заказ поставщику передаёт администратор.",
+  deliveryCancelled: "Доставка отменена",
+  office: "Заявка уходит администратору офиса. При доставке сдайте столько же пустых бутылей, сколько заказали.",
   repeat: "Повторить прошлый заказ",
   confirm: "Подтвердить заказ",
   save: "Сохранить изменения",
@@ -59,7 +55,9 @@ const ru = {
   outside: "Откройте ImensiAqua из Telegram",
   outsideHint: "Вход работает только через Telegram. Если вы уже там, закройте приложение и откройте его заново.",
   unknownUser: "Вас ещё нет в списке сотрудников",
-  unknownUserHint: "Передайте администратору этот Telegram ID:",
+  unknownUserHint: "Администратор уже видит, что вы ждёте доступа. Когда вас добавят, эта страница обновится сама. Ваш Telegram ID:",
+  disabledUser: "Ваш доступ закрыт",
+  disabledUserHint: "Если это ошибка, напишите администратору. Ваш Telegram ID:",
   errors: {
     conflict: "Ответ кабинета уже изменил другой сотрудник. Показаны актуальные данные, ваши изменения не сохранены.",
     closed: "Приём уже закрыт. Изменения не сохранены.",
@@ -85,7 +83,6 @@ const ro: Messages = {
   viewAdmin: "Administrare",
   adminOnly: "Această secțiune este doar pentru administratori",
   waterQuestion: "Câte bidoane cu apă vă trebuie?",
-  emptiesQuestion: "Câte bidoane goale returnați?",
   less: "Mai puțin",
   more: "Mai mult",
   noAnswer: "Biroul nu a răspuns încă",
@@ -93,10 +90,9 @@ const ro: Messages = {
   accepted: "Cererea a fost primită",
   answered: "Răspunsul a fost primit",
   water: roBottles,
-  empties: (n) => `${roEmpties(n)} de returnat`,
   noWater: "Nu avem nevoie de apă",
-  returnsOnly: (n) => `Fără apă, returnăm ${roEmpties(n)}`,
-  office: "Cererea ajunge la administrator, care transmite furnizorului comanda comună.",
+  deliveryCancelled: "Livrarea a fost anulată",
+  office: "Cererea ajunge la administratorul oficiului. La livrare returnați atâtea bidoane goale câte ați comandat.",
   repeat: "Repetă comanda anterioară",
   confirm: "Confirmă comanda",
   save: "Salvează modificările",
@@ -115,7 +111,9 @@ const ro: Messages = {
   outside: "Deschideți ImensiAqua din Telegram",
   outsideHint: "Autentificarea funcționează doar prin Telegram. Dacă sunteți deja acolo, închideți aplicația și deschideți-o din nou.",
   unknownUser: "Nu sunteți încă în lista angajaților",
-  unknownUserHint: "Transmiteți administratorului acest Telegram ID:",
+  unknownUserHint: "Administratorul vede deja că așteptați acces. După ce veți fi adăugat, pagina se va actualiza singură. ID-ul dvs. Telegram:",
+  disabledUser: "Accesul dvs. este închis",
+  disabledUserHint: "Dacă este o greșeală, scrieți administratorului. ID-ul dvs. Telegram:",
   errors: {
     conflict: "Alt angajat a modificat deja răspunsul. Vedeți datele actuale, modificările dvs. nu s-au salvat.",
     closed: "Colectarea s-a închis. Modificările nu s-au salvat.",

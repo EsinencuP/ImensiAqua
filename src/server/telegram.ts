@@ -7,6 +7,9 @@ export type Telegram = {
   send(chatId: number, text: string, button?: Button): Promise<SendResult>;
 };
 
+/** A button that opens the Mini App. Telegram allows it only in private chats. */
+export const appButton = (text: string, url: string): Button => ({ text, web_app: { url } });
+
 const TIMEOUT_MS = 10_000;
 const MAX_TEXT = 4096;
 /** The request never reached Telegram, so repeating it cannot produce a duplicate. */

@@ -32,12 +32,14 @@ async function getInitData(): Promise<string> {
   if (real || process.env.NODE_ENV !== "development") return real ?? "";
   // Development only: open /?user=1002 to act as another demo user.
   const user = new URLSearchParams(window.location.search).get("user") ?? "1001";
+  // /admin?user=web behaves like a browser outside Telegram.
+  if (user === "web") return "";
   devInitData ??= fetch(`/api/dev/init-data?user=${encodeURIComponent(user)}`)
     .then(async (response) => ((await response.json()) as { initData: string }).initData);
   return devInitData;
 }
 
-async function request<T>(path: string, method: "GET" | "POST" | "PUT" | "PATCH" = "GET", body?: unknown): Promise<T> {
+async function request<T>(path: string, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET", body?: unknown): Promise<T> {
   let response: Response;
   let data: unknown;
   try {
@@ -60,6 +62,9 @@ export const api = {
   savePreferences: (patch: PreferencesPatch) => request<{ ok: true }>("/api/me", "PATCH", patch),
   adminState: () => request<AdminState>("/api/admin"),
   admin: (command: AdminCommand) => request<AdminState>("/api/admin", "POST", command),
+  createAccess: (label: string) => request<{ url: string; state: AdminState }>("/api/admin/access", "POST", { label }),
+  signIn: (token: string) => request<{ ok: true }>("/api/login", "POST", { token }),
+  signOut: () => request<{ ok: true }>("/api/login", "DELETE"),
   saveResponse: (cycleId: string, roomId: string, command: ResponseCommand) =>
     request<RoomResponse>(`/api/cycles/${cycleId}/rooms/${roomId}/response`, "PUT", command),
 };

@@ -1,10 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, getTelegram } from "@/lib/client";
 import { type AppState, type Locale, type ResponseCommand, type RoomResponse } from "@/lib/contracts";
 import { formatDay, formatMoment, messages } from "@/lib/i18n";
-import { useTelegramShell } from "@/lib/use-telegram";
+import { useChangeGuard, useRefresh, useTelegramShell } from "@/lib/use-telegram";
 import { RoomOrder } from "./RoomOrder";
 import { RoomPicker } from "./RoomPicker";
 import { FailureNotice, Notice, TopBar, type Failure } from "./Shell";
@@ -19,42 +19,38 @@ export function App() {
   const [clockOffset, setClockOffset] = useState(0);
   const [now, setNow] = useState(() => new Date(0));
   const t = messages[locale];
+  const guard = useChangeGuard();
+  const isStarted = useRef(false);
   useTelegramShell();
 
   const load = useCallback(async () => {
+    const isCurrent = guard.begin();
     try {
       const next = await api.state();
+      if (!isCurrent()) return;
       const offset = Date.parse(next.serverNow) - Date.now();
       setClockOffset(offset);
       setNow(new Date(Date.now() + offset));
       setState(next);
       setFailure(null);
-      return next;
+      if (isStarted.current) return;
+      isStarted.current = true;
+      setLocale(next.locale);
+      setRoomId((next.rooms.find((room) => room.id === next.preferredRoomId) ?? next.rooms[0])?.id ?? null);
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       setFailure(error.body);
-      return null;
     }
-  }, []);
+  }, [guard]);
 
   useEffect(() => {
     if (getTelegram()?.initDataUnsafe.user?.language_code === "ro") setLocale("ro");
-    void load().then((first) => {
-      if (!first) return;
-      setLocale(first.locale);
-      const preferred = first.rooms.find((room) => room.id === first.preferredRoomId);
-      setRoomId((preferred ?? first.rooms[0])?.id ?? null);
-    });
+    void load();
   }, [load]);
 
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
 
-  // Colleagues may answer while the app is in the background.
-  useEffect(() => {
-    const refresh = () => { if (document.visibilityState === "visible") void load(); };
-    document.addEventListener("visibilitychange", refresh);
-    return () => document.removeEventListener("visibilitychange", refresh);
-  }, [load]);
+  useRefresh(load);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date(Date.now() + clockOffset)), 1000);
@@ -85,6 +81,7 @@ export function App() {
     });
     setSaving(true);
     setSaveError(null);
+    guard.changed();
     try {
       showResponse(await api.saveResponse(cycle.id, room.id, command));
       window.scrollTo({ top: 0 });
@@ -98,6 +95,7 @@ export function App() {
           ? t.errors[body.error] : t.errors.other,
       );
     } finally {
+      guard.changed();
       setSaving(false);
     }
   };
@@ -120,7 +118,7 @@ export function App() {
               {isOpen ? t.left(Math.floor(minutes / 60), minutes % 60)
                 : state.nextOpensAt ? t.nextOpens(formatMoment(locale, state.nextOpensAt, now)) : t.nextUnknown}
             </p>
-            {cycle?.deliveryDate && <p className="text-soft">{t.delivery(formatDay(locale, cycle.deliveryDate), cycle.deliveryTime)}</p>}
+            {cycle?.deliveryDate && <p className="text-soft">{cycle.isDeliveryCancelled ? t.deliveryCancelled : t.delivery(formatDay(locale, cycle.deliveryDate), cycle.deliveryTime)}</p>}
           </div>
         )}
       </header>

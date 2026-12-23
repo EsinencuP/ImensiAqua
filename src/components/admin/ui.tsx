@@ -4,8 +4,13 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { AdminMessages } from "@/lib/i18n-admin";
 
 export const fieldClass = "min-h-12 w-full min-w-0 rounded-2xl border border-line bg-bg px-4";
+export const selectClass = "min-h-12 w-full min-w-0 rounded-2xl border border-line bg-bg pr-8 pl-3 max-[359px]:text-sm sm:pl-4";
 export const pillClass = "min-h-12 rounded-full border border-line px-5 py-2 font-semibold disabled:opacity-50";
 export const primaryClass = "min-h-12 rounded-full bg-action px-6 py-2 font-semibold text-on-action disabled:opacity-50";
+
+/** A directory list: one column on a phone, two on a computer. */
+export const listClass = "border-t border-line lg:grid lg:grid-cols-2 lg:gap-x-12";
+export const rowClass = "flex items-center justify-between gap-4 border-b border-line py-3";
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: (id: string) => ReactNode }) {
   const id = useId();
@@ -42,7 +47,7 @@ export function Editor({ title, a, saving, error, onSubmit, onClose, children, e
       ref={dialog}
       aria-labelledby={titleId}
       onClose={onClose}
-      className="m-auto max-h-[92dvh] w-[min(32rem,calc(100vw-1.5rem))] overflow-y-auto rounded-[1.75rem] bg-bg text-ink backdrop:bg-navy/60"
+      className="m-auto max-h-[92dvh] w-[min(34rem,calc(100vw-1rem))] max-w-none overflow-y-auto rounded-[1.75rem] bg-bg text-ink backdrop:bg-navy/60"
     >
       <form className="flex flex-col gap-5 px-5 pt-5" onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
         <h2 id={titleId} className="text-xl font-bold">{title}</h2>

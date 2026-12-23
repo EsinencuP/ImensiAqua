@@ -28,7 +28,7 @@ export function planCycle(slot: SlotRow, orderDate: string) {
 
 /**
  * Brings collections in line with the schedule and the clock. Safe to run at any time and any number of times:
- * planned and open collections follow the current schedule, closed ones never change.
+ * planned and open collections follow the current schedule, closed and skipped ones never change.
  */
 export async function syncCycles(db: Db, now: Date): Promise<void> {
   await db.transaction(async (tx) => {
@@ -60,7 +60,7 @@ export async function syncCycles(db: Db, now: Date): Promise<void> {
       }
     }
 
-    const dropped = existing.filter((c) => c.status === "planned" && !scheduled.has(c.orderDate!)).map((c) => c.id);
+    const dropped = existing.filter((c) => (c.status === "planned" || c.status === "cancelled") && !scheduled.has(c.orderDate!)).map((c) => c.id);
     if (dropped.length) await tx.delete(s.cycles).where(inArray(s.cycles.id, dropped));
 
     await tx.update(s.cycles).set({ status: "closed" })

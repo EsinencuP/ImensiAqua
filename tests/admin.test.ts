@@ -7,7 +7,7 @@ import type { Db } from "@/db";
 import * as s from "@/db/schema";
 import { adminCommand, type AdminCommand, type Room, type Slot } from "@/lib/contracts";
 import { officeInstant } from "@/lib/office-time";
-import { ensureFirstAdmin, getAdminState, runAdminCommand } from "@/server/admin";
+import { ensureFirstAdmin, getAdminState, runAdminCommand, type Assignment } from "@/server/admin";
 import { AppError } from "@/server/errors";
 import { findEmployee, getState, saveResponse, type Employee } from "@/server/ordering";
 import { syncCycles } from "@/server/schedule";
@@ -92,6 +92,23 @@ describe("schedule", () => {
     expect(await cycles()).toEqual([]);
   });
 
+  it("skips a single date and brings it back, without touching the weekly day", async () => {
+    const saved = await saveSlot();
+    const { id } = saved.upcoming[0]!;
+    const skipped = await run({ action: "skipCycle", id, skip: true });
+    expect(skipped.upcoming.map((c) => [c.orderDate, c.isSkipped])).toEqual([["2026-12-24", true], ["2026-12-31", false]]);
+    expect(skipped.next?.opensAt).toBe(at("09:00", "2026-12-31").toISOString());
+    await syncCycles(db, at("10:00"));
+    expect((await cycles()).map((c) => c.status)).toEqual(["cancelled", "planned"]);
+    expect(await codeOf(run({ action: "skipCycle", id, skip: false }, at("10:00")))).toBe("invalid");
+
+    const other = skipped.upcoming[1]!.id;
+    await run({ action: "skipCycle", id: other, skip: true }, at("10:00"));
+    expect((await run({ action: "skipCycle", id: other, skip: false }, at("10:00"))).upcoming).toMatchObject([{ isSkipped: false }]);
+    await run({ action: "skipCycle", id: other, skip: true }, at("10:00"));
+    expect((await run({ action: "deleteSlot", id: saved.slots[0]!.id }, at("10:00"))).upcoming).toEqual([]);
+  });
+
   it("does not remove a running collection when its day is deleted", async () => {
     const id = (await saveSlot()).slots[0]!.id;
     await syncCycles(db, at("10:00"));
@@ -127,7 +144,7 @@ describe("rooms and people", () => {
     const state = await getState(db, ana, now);
     expect(state.rooms).toMatchObject([{ number: "101", expected: true }]);
     await saveResponse(db, ana, { cycleId: state.cycle!.id, roomId: state.rooms[0]!.id },
-      { action: "submit", water: 2, empties: 0, expectedVersion: 0 }, () => now);
+      { action: "submit", water: 2, expectedVersion: 0 }, () => now);
   });
 
   it("stops waiting for a disabled room", async () => {
@@ -143,6 +160,42 @@ describe("rooms and people", () => {
     const state = await run({ action: "saveRoom", id, room: { ...ROOM, primaryId: admin.id, backupIds: [ana.id] } });
     expect(state.rooms[0]).toMatchObject({ primaryId: admin.id, backupIds: [ana.id] });
     expect(await codeOf(run({ action: "saveRoom", id: null, room: ROOM }))).toBe("duplicate");
+  });
+
+  it("puts a new person into a room in one step", async () => {
+    const add = async (telegramId: number, number: string, kind: "primary" | "backup") => {
+      const assigned: Assignment[] = [];
+      const state = await runAdminCommand(db, admin, {
+        action: "savePerson", id: null, placement: { number, kind },
+        person: { telegramId, displayName: `P${telegramId}`, role: "employee", locale: "ru", isActive: true },
+      }, at("08:00"), { onAssigned: async (list) => { assigned.push(...list); } });
+      return { room: state.rooms.find((r) => r.number === "12-A"), assigned, id: state.people.find((p) => p.telegramId === telegramId)!.id };
+    };
+    const first = await add(10, "12-A", "primary");
+    expect(first.room).toMatchObject({ isActive: true, primaryId: first.id, backupIds: [] });
+    expect(first.assigned).toEqual([{ employeeId: first.id, roomNumber: "12-A", kind: "primary" }]);
+    const second = await add(11, "12-a", "backup");
+    expect(second.room).toMatchObject({ primaryId: first.id, backupIds: [second.id] });
+    // A new main person does not take access away from the previous one.
+    const third = await add(12, "12-A", "primary");
+    expect(third.room?.primaryId).toBe(third.id);
+    expect([...third.room!.backupIds].sort()).toEqual([first.id, second.id].sort());
+
+    await run({ action: "saveRoom", id: third.room!.id, room: { ...ROOM, number: "12-A", isActive: false } });
+    expect(await codeOf(add(13, "12-A", "backup"))).toBe("room_disabled");
+    expect(await codeOf(findEmployee(db, 13))).toBe("unknown_user");
+  });
+
+  it("answers for a room, also after closing, without overwriting a newer answer", async () => {
+    await saveSlot();
+    const roomId = (await run({ action: "saveRoom", id: null, room: { ...ROOM, primaryId: ana.id } })).rooms[0]!.id;
+    await syncCycles(db, at("10:00"));
+    const answer = (water: number, expectedVersion: number, now: Date) => run({ action: "answerForRoom", roomId, water, expectedVersion }, now);
+    expect((await answer(3, 0, at("11:00"))).current?.rooms).toMatchObject([{ number: "101", answeredBy: "Admin", response: { water: 3, version: 1 } }]);
+    await syncCycles(db, at("18:00"));
+    expect((await answer(4, 1, at("18:30"))).current?.rooms[0]?.response).toMatchObject({ water: 4, version: 2 });
+    expect(await codeOf(answer(9, 1, at("18:31")))).toBe("conflict");
+    expect(await codeOf(answer(21, 2, at("18:31")))).toBe("invalid");
   });
 
   it("records who changed what", async () => {
@@ -162,7 +215,7 @@ describe("administrator access", () => {
 
   it("does not let administrators lock themselves out", async () => {
     const person = { telegramId: 1, displayName: "Admin", role: "employee", locale: "ru", isActive: true } as const;
-    expect(await codeOf(run({ action: "savePerson", id: admin.id, person }))).toBe("self_lockout");
+    expect(await codeOf(run({ action: "savePerson", id: admin.id, person, placement: null }))).toBe("self_lockout");
   });
 
   it("creates the first administrator only for the configured Telegram ID", async () => {

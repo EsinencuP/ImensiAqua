@@ -5,25 +5,25 @@ import type { AppState, PreferencesPatch, ResponseCommand, RoomResponse } from "
 import { AppError } from "./errors";
 
 export type Employee = typeof s.employees.$inferSelect;
-type ResponseRow = Pick<typeof s.responses.$inferSelect, "status" | "water" | "empties" | "version">;
+type ResponseRow = Pick<typeof s.responses.$inferSelect, "status" | "water" | "version">;
 
-const NO_RESPONSE: RoomResponse = { state: "none", water: 0, empties: 0, version: 0 };
+const NO_RESPONSE: RoomResponse = { state: "none", water: 0, version: 0 };
 
-function toView(row: ResponseRow | undefined): RoomResponse {
+export function toView(row: ResponseRow | undefined): RoomResponse {
   if (!row) return NO_RESPONSE;
   if (row.status === "withdrawn") return { ...NO_RESPONSE, version: row.version };
-  return { state: "submitted", water: row.water, empties: row.empties, version: row.version };
+  return { state: "submitted", water: row.water, version: row.version };
 }
 
 export async function findEmployee(db: Db, telegramId: number): Promise<Employee> {
   const [employee] = await db.select().from(s.employees).where(eq(s.employees.telegramId, telegramId));
-  if (!employee?.isActive) throw new AppError("unknown_user", { telegramId });
+  if (!employee?.isActive) throw new AppError("unknown_user", { telegramId, isDisabled: Boolean(employee) });
   return employee;
 }
 
 export async function getLimits(db: Db) {
   const [row] = await db.select().from(s.officeSettings);
-  return { water: row?.maxWater ?? 20, empties: row?.maxEmpties ?? 40 };
+  return { water: row?.maxWater ?? 20 };
 }
 
 async function assertRoomAccess(db: Db, employee: Employee, roomId: string) {
@@ -65,7 +65,7 @@ export async function getState(db: Db, employee: Employee, now: Date): Promise<A
     : [];
   const previous = roomIds.length
     ? await db.selectDistinctOn([s.responses.roomId], {
-        roomId: s.responses.roomId, water: s.responses.water, empties: s.responses.empties,
+        roomId: s.responses.roomId, water: s.responses.water,
       }).from(s.responses)
         .innerJoin(s.cycles, eq(s.cycles.id, s.responses.cycleId))
         .where(and(
@@ -90,6 +90,7 @@ export async function getState(db: Db, employee: Employee, now: Date): Promise<A
           closesAt: cycle.closesAt.toISOString(),
           deliveryDate: cycle.deliveryDate,
           deliveryTime: cycle.deliveryTime,
+          isDeliveryCancelled: cycle.isDeliveryCancelled,
         }
       : null,
     nextOpensAt: next?.opensAt.toISOString() ?? null,
@@ -99,36 +100,41 @@ export async function getState(db: Db, employee: Employee, now: Date): Promise<A
         ...room,
         expected: expected.some((row) => row.roomId === room.id && row.excludedReason === null),
         response: toView(current.find((row) => row.roomId === room.id)),
-        previous: last ? { water: last.water, empties: last.empties } : null,
+        previous: last ? { water: last.water } : null,
       };
     }),
   };
 }
 
-/** Saves one room's answer. `clock` is read after the cycle is locked, so waiting cannot slip past closing time. */
+/**
+ * Saves one room's answer. `clock` is read after the cycle is locked, so waiting cannot slip past closing time.
+ * With the "admin" source the caller has checked the role: any room, also after closing.
+ */
 export async function saveResponse(
   db: Db, employee: Employee, target: { cycleId: string; roomId: string }, command: ResponseCommand, clock: () => Date,
+  source: "mini_app" | "admin" = "mini_app",
 ): Promise<RoomResponse> {
   return db.transaction(async (tx) => {
-    await assertRoomAccess(tx, employee, target.roomId);
+    if (source === "mini_app") await assertRoomAccess(tx, employee, target.roomId);
 
     // Shared lock: rooms save in parallel, while closing the cycle has to wait for them.
     const [cycle] = await tx.select().from(s.cycles).where(eq(s.cycles.id, target.cycleId)).for("share");
     const now = clock();
-    if (!cycle || cycle.status !== "open" || now < cycle.opensAt || now >= cycle.closesAt) throw new AppError("closed");
+    const isOpen = cycle?.status === "open" && now >= cycle.opensAt && now < cycle.closesAt;
+    if (!cycle || !(isOpen || (source === "admin" && cycle.status === "closed"))) throw new AppError("closed");
 
     const [room] = await tx.select().from(s.cycleRooms)
       .where(and(eq(s.cycleRooms.cycleId, cycle.id), eq(s.cycleRooms.roomId, target.roomId)));
     if (!room || room.excludedReason !== null) throw new AppError("forbidden");
 
     const values = command.action === "submit"
-      ? { status: "submitted" as const, water: command.water, empties: command.empties }
-      : { status: "withdrawn" as const, water: 0, empties: 0 };
+      ? { status: "submitted" as const, water: command.water }
+      : { status: "withdrawn" as const, water: 0 };
     const limits = await getLimits(tx);
-    if (values.water > limits.water || values.empties > limits.empties) throw new AppError("invalid");
+    if (values.water > limits.water) throw new AppError("invalid");
 
     const match = and(eq(s.responses.cycleId, cycle.id), eq(s.responses.roomId, target.roomId));
-    const audit = { updatedBy: employee.id, source: "mini_app" as const, updatedAt: now };
+    const audit = { updatedBy: employee.id, source, updatedAt: now };
     let saved: typeof s.responses.$inferSelect | undefined;
     if (command.expectedVersion > 0) {
       [saved] = await tx.update(s.responses)
@@ -145,12 +151,12 @@ export async function saveResponse(
       const view = toView(current);
       // A repeated click or a retried request whose result is already stored is a success, not a conflict.
       const wanted = values.status === "submitted" ? "submitted" : "none";
-      if (view.state === wanted && view.water === values.water && view.empties === values.empties) return view;
+      if (view.state === wanted && view.water === values.water) return view;
       throw new AppError("conflict", { current: view });
     }
 
     await tx.insert(s.responseVersions).values({
-      ...values, responseId: saved.id, version: saved.version, changedBy: employee.id, source: "mini_app", createdAt: now,
+      ...values, responseId: saved.id, version: saved.version, changedBy: employee.id, source, createdAt: now,
     });
     return toView(saved);
   });
