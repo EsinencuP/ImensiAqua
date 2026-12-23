@@ -1,21 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, api } from "@/lib/client";
+import { ApiError, api, isInTelegram } from "@/lib/client";
 import type { AdminCommand, AdminState, Locale } from "@/lib/contracts";
 import { messages } from "@/lib/i18n";
 import { adminMessages } from "@/lib/i18n-admin";
 import { useChangeGuard, useRefresh, useTelegramShell } from "@/lib/use-telegram";
-import { FailureNotice, Notice, TopBar, type Failure } from "../Shell";
+import { FailureNotice, TopBar, type Failure } from "../Shell";
 import { Collection } from "./Collection";
 import { People } from "./People";
 import { Rooms } from "./Rooms";
 import { Schedule } from "./Schedule";
+import { SignIn } from "./SignIn";
 
 /** Runs a command and returns a message to show, or null when it was saved. */
 export type RunCommand = (command: AdminCommand, duplicateMessage?: string) => Promise<string | null>;
 
 const TABS = ["collection", "schedule", "rooms", "people"] as const;
+const LOCALE_KEY = "locale";
 export type Tab = (typeof TABS)[number];
 
 export function AdminApp() {
@@ -36,7 +38,7 @@ export function AdminApp() {
       if (!isCurrent()) return;
       setState(next);
       setFailure(null);
-      if (!isStarted.current) setLocale(next.me.locale);
+      if (!isStarted.current && next.me.id) setLocale(next.me.locale);
       isStarted.current = true;
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
@@ -45,7 +47,11 @@ export function AdminApp() {
     }
   }, [guard]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    // The panel on the website belongs to nobody, so each browser keeps its own language.
+    if (!isInTelegram() && localStorage.getItem(LOCALE_KEY) === "ro") setLocale("ro");
+    void load();
+  }, [load]);
   useRefresh(load);
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
 
@@ -72,7 +78,7 @@ export function AdminApp() {
     }
   };
 
-  const isBrowser = state !== null && state.webAccess === null;
+  const isBrowser = state !== null && state.panel === null;
   const signOut = async () => {
     await api.signOut().catch(() => undefined);
     setState(null);
@@ -84,12 +90,17 @@ export function AdminApp() {
       <header className="px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-4">
         <TopBar
           locale={locale} t={t} view="admin" isAdmin={state !== null && !isBrowser}
-          onLocale={(next) => { setLocale(next); if (state && !isBrowser) api.savePreferences({ locale: next }).catch(() => undefined); }}
+          onLocale={(next) => {
+            setLocale(next);
+            if (!isInTelegram()) localStorage.setItem(LOCALE_KEY, next);
+            else if (state) api.savePreferences({ locale: next }).catch(() => undefined);
+          }}
         />
       </header>
       {!state && !failure && <p role="status" className="px-5 py-8 text-soft">{t.loading}</p>}
-      {!state && failure?.error === "unauthorized" && <Notice title={a.outside}><p className="text-soft">{a.outsideHint}</p></Notice>}
-      {!state && failure && failure.error !== "unauthorized" && <FailureNotice failure={failure} t={t} onRetry={() => { setFailure(null); void load(); }} />}
+      {!state && failure && (failure.error === "unauthorized" && !isInTelegram()
+        ? <SignIn a={a} onDone={load} />
+        : <FailureNotice failure={failure} t={t} onRetry={() => { setFailure(null); void load(); }} />)}
       {state && (
         <div className="px-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
           <div role="group" aria-label={t.viewAdmin} className="mb-5 flex flex-wrap gap-x-4 border-b border-line max-[359px]:gap-x-2 max-[359px]:text-sm sm:gap-x-6">
@@ -109,7 +120,7 @@ export function AdminApp() {
           {tab === "collection" && <Collection state={state} locale={locale} a={a} run={run} onTab={setTab} />}
           {tab === "schedule" && <Schedule state={state} locale={locale} a={a} run={run} />}
           {tab === "rooms" && <Rooms state={state} a={a} run={run} />}
-          {tab === "people" && <People state={state} locale={locale} a={a} run={run} onState={setState} />}
+          {tab === "people" && <People state={state} a={a} run={run} />}
         </div>
       )}
     </main>

@@ -101,7 +101,7 @@ function Answers({ current, state, locale, a, run }: Props & { current: Current 
       <ul className={listClass}>
         {rooms.map((room) => {
           const isAnswered = room.response.state === "submitted";
-          const detail = isAnswered ? room.answeredBy : people(room.id);
+          const detail = isAnswered ? room.answeredBy ?? a.panel : people(room.id);
           return (
             <li key={room.id} className={rowClass}>
               <div className="min-w-0">

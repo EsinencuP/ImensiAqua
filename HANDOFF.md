@@ -13,6 +13,4 @@ Production: site `https://imensiaqua.vercel.app`, bot `@ImensiAqua_bot`, Neon pr
 
 Release order: `db:migrate`, push, `bot:setup`, Neon function `tick` with a `*/15 * * * *` trigger.
 
-Test records in production are named "Тест…"; remove them before launch.
-
-Next: increment 5. The `empties` and `max_empties` columns are unused; drop them after this release.
+Next: increment 5. Unused since the last release, so drop them: `empties`, `max_empties`, `web_access`.

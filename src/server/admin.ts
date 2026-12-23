@@ -5,13 +5,12 @@ import { TICK_MINUTES, type AdminCommand, type AdminState, type Placement } from
 import { isoWeekday, officeDate } from "@/lib/office-time";
 import { AppError } from "./errors";
 import type { TelegramUser } from "./init-data";
-import { findCurrentCycle, getLimits, saveResponse, toView, type Employee } from "./ordering";
+import { findCurrentCycle, getLimits, saveResponse, toView, type Actor, type Employee } from "./ordering";
+import { hashPassword } from "./panel";
 import { lockSchedule, planCycle, syncCycles } from "./schedule";
 
 export type Assignment = { employeeId: string; roomNumber: string; kind: "primary" | "backup" };
 type CommandOptions = {
-  /** Name of the browser access; null when the administrator acts in Telegram. */
-  webLabel?: string | null;
   /** Receives people who have just become responsible for a room. */
   onAssigned?: (assignments: Assignment[]) => Promise<void>;
 };
@@ -27,7 +26,7 @@ export async function ensureFirstAdmin(db: Db, user: TelegramUser, configuredId:
 /** Two missed runs and a little slack mean that notifications have stopped. */
 const TICK_STALE_MS = (TICK_MINUTES * 2 + 10) * 60_000;
 
-function assertAdmin(employee: Employee) {
+function assertAdmin(employee: Actor) {
   if (employee.role !== "admin") throw new AppError("forbidden");
 }
 
@@ -55,9 +54,9 @@ async function getAnswers(db: Db, cycleId: string) {
     .sort((a, b) => a.number.localeCompare(b.number, "ru", { numeric: true }));
 }
 
-export async function getAdminState(db: Db, employee: Employee, now: Date, webLabel: string | null = null): Promise<AdminState> {
+export async function getAdminState(db: Db, employee: Actor, now: Date): Promise<AdminState> {
   assertAdmin(employee);
-  const [slots, rooms, people, assignments, current, upcoming, [office], newcomers, access, limits, reopening] = await Promise.all([
+  const [slots, rooms, people, assignments, current, upcoming, [office], newcomers, sessions, limits, reopening] = await Promise.all([
     db.select().from(s.scheduleSlots).orderBy(asc(s.scheduleSlots.weekday)),
     db.select().from(s.rooms),
     db.select().from(s.employees).orderBy(asc(s.employees.displayName)),
@@ -71,8 +70,7 @@ export async function getAdminState(db: Db, employee: Employee, now: Date, webLa
       eq(s.newcomers.isHidden, false),
       notExists(db.select({ id: s.employees.id }).from(s.employees).where(eq(s.employees.telegramId, s.newcomers.telegramId))),
     )).orderBy(desc(s.newcomers.createdAt)).limit(100),
-    webLabel === null
-      ? db.select().from(s.webAccess).where(gt(s.webAccess.expiresAt, now)).orderBy(asc(s.webAccess.createdAt)) : null,
+    db.$count(s.panelSessions, gt(s.panelSessions.expiresAt, now)),
     getLimits(db),
     findReopening(db, now),
   ]);
@@ -108,7 +106,7 @@ export async function getAdminState(db: Db, employee: Employee, now: Date, webLa
     next: next ? view(next) : null,
     upcoming: upcoming.map(({ id, orderDate, status }) => ({ id, orderDate: orderDate!, isSkipped: status === "cancelled" })),
     newcomers: newcomers.map(({ telegramId, displayName, username, locale }) => ({ telegramId, displayName, username, locale })),
-    webAccess: access && access.map(({ id, label, isUsed, expiresAt }) => ({ id, label, isUsed, expiresAt: expiresAt.toISOString() })),
+    panel: employee.id === null ? null : { isReady: Boolean(office?.panelPasswordHash), sessions },
     notifications: {
       isRunning: !!office?.lastTickAt && +now - +office.lastTickAt < TICK_STALE_MS,
       botUsername: office?.botUsername ?? null,
@@ -121,18 +119,18 @@ const isUniqueViolation = (error: unknown): boolean =>
   error instanceof Error && ((error as { code?: unknown }).code === "23505" || isUniqueViolation(error.cause));
 
 export async function runAdminCommand(
-  db: Db, employee: Employee, command: AdminCommand, now: Date, { webLabel = null, onAssigned }: CommandOptions = {},
+  db: Db, employee: Actor, command: AdminCommand, now: Date, { onAssigned }: CommandOptions = {},
 ): Promise<AdminState> {
   assertAdmin(employee);
   let assigned: Assignment[] | void;
   try {
-    assigned = await db.transaction((tx) => apply(tx, employee, command, now, webLabel));
+    assigned = await db.transaction((tx) => apply(tx, employee, command, now));
   } catch (error) {
     throw isUniqueViolation(error) ? new AppError("duplicate") : error;
   }
   await syncCycles(db, now);
   if (assigned?.length) await onAssigned?.(assigned);
-  return getAdminState(db, employee, now, webLabel);
+  return getAdminState(db, employee, now);
 }
 
 /** The running collection follows the directory: a new room can answer, a disabled one is not awaited. */
@@ -146,7 +144,7 @@ async function joinOpenCycle(tx: Db, roomId: string) {
 
 /** Adds a person to a room. A new main person moves the previous one to backup, so nobody loses access. */
 async function place(
-  tx: Db, actor: Employee, person: Employee, { number, kind }: Placement, audit: (id: string, before: unknown, after: unknown) => Promise<unknown>,
+  tx: Db, actor: Actor, person: Employee, { number, kind }: Placement, audit: (id: string, before: unknown, after: unknown) => Promise<unknown>,
 ): Promise<Assignment[]> {
   let [room] = await tx.select().from(s.rooms).where(sql`lower(${s.rooms.number}) = lower(${number})`);
   if (room && !room.isActive) throw new AppError("room_disabled");
@@ -166,10 +164,10 @@ async function place(
   return isNew && person.id !== actor.id ? [{ employeeId: person.id, roomNumber: room!.number, kind }] : [];
 }
 
-async function apply(tx: Db, employee: Employee, command: AdminCommand, now: Date, webLabel: string | null): Promise<Assignment[] | void> {
+async function apply(tx: Db, employee: Actor, command: AdminCommand, now: Date): Promise<Assignment[] | void> {
   await lockSchedule(tx);
   const audit = (entityId: string | null, before: unknown, after: unknown) =>
-    tx.insert(s.auditLog).values({ actorId: employee.id, action: command.action, entityId, before: before ?? null, after: after ?? null, webAccess: webLabel });
+    tx.insert(s.auditLog).values({ actorId: employee.id, action: command.action, entityId, before: before ?? null, after: after ?? null });
 
   switch (command.action) {
     case "saveSlot": {
@@ -221,15 +219,15 @@ async function apply(tx: Db, employee: Employee, command: AdminCommand, now: Dat
     }
     case "savePerson": {
       const { person } = command;
-      if (command.id === employee.id && (person.role !== "admin" || !person.isActive || person.telegramId !== employee.telegramId)) {
+      if (employee.id !== null && command.id === employee.id && (person.role !== "admin" || !person.isActive || person.telegramId !== employee.telegramId)) {
         throw new AppError("self_lockout");
       }
       const [before] = command.id ? await tx.select().from(s.employees).where(eq(s.employees.id, command.id)) : [];
-      // Otherwise a revoked browser access could come back through an administrator it had created.
+      // Otherwise someone who learned the password could make themselves an administrator and stay after it is changed.
       const isAdminChange = before?.role === "admin"
         ? person.role !== "admin" || person.telegramId !== before.telegramId || person.isActive !== before.isActive
         : person.role === "admin";
-      if (webLabel !== null && isAdminChange) throw new AppError("telegram_only");
+      if (employee.id === null && isAdminChange) throw new AppError("telegram_only");
       const [started] = await tx.select().from(s.newcomers).where(eq(s.newcomers.telegramId, person.telegramId));
       const connection = before?.telegramId === person.telegramId ? {} : { botConnected: started?.hasStarted ?? false };
       const [after] = command.id
@@ -281,10 +279,13 @@ async function apply(tx: Db, employee: Employee, command: AdminCommand, now: Dat
       await tx.update(s.newcomers).set({ isHidden: true }).where(eq(s.newcomers.telegramId, command.telegramId));
       return;
     }
-    case "revokeAccess": {
-      if (webLabel !== null) throw new AppError("telegram_only");
-      const [before] = await tx.delete(s.webAccess).where(eq(s.webAccess.id, command.id)).returning({ label: s.webAccess.label });
-      if (before) await audit(command.id, before, null);
+    case "setPanelPassword": {
+      if (employee.id === null) throw new AppError("telegram_only");
+      const values = { panelPasswordHash: command.password && await hashPassword(command.password), loginAttempts: 0 };
+      await tx.insert(s.officeSettings).values({ id: 1, ...values }).onConflictDoUpdate({ target: s.officeSettings.id, set: values });
+      // A new password signs everyone out, which is how access is taken back.
+      await tx.delete(s.panelSessions);
+      await audit(null, null, { isReady: Boolean(command.password) });
       return;
     }
     case "reopenCycle": {

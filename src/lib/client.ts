@@ -19,6 +19,10 @@ declare global {
 
 export const getTelegram = () => window.Telegram?.WebApp;
 
+/** In development every page acts as Telegram, except with ?user=web. */
+export const isInTelegram = () => Boolean(getTelegram()?.initData)
+  || (process.env.NODE_ENV === "development" && new URLSearchParams(window.location.search).get("user") !== "web");
+
 export class ApiError extends Error {
   constructor(readonly body: ErrorBody | { error: "network" }) {
     super(body.error);
@@ -32,7 +36,7 @@ async function getInitData(): Promise<string> {
   if (real || process.env.NODE_ENV !== "development") return real ?? "";
   // Development only: open /?user=1002 to act as another demo user.
   const user = new URLSearchParams(window.location.search).get("user") ?? "1001";
-  // /admin?user=web behaves like a browser outside Telegram.
+  // /?user=web behaves like a browser outside Telegram.
   if (user === "web") return "";
   devInitData ??= fetch(`/api/dev/init-data?user=${encodeURIComponent(user)}`)
     .then(async (response) => ((await response.json()) as { initData: string }).initData);
@@ -62,8 +66,7 @@ export const api = {
   savePreferences: (patch: PreferencesPatch) => request<{ ok: true }>("/api/me", "PATCH", patch),
   adminState: () => request<AdminState>("/api/admin"),
   admin: (command: AdminCommand) => request<AdminState>("/api/admin", "POST", command),
-  createAccess: (label: string) => request<{ url: string; state: AdminState }>("/api/admin/access", "POST", { label }),
-  signIn: (token: string) => request<{ ok: true }>("/api/login", "POST", { token }),
+  signIn: (password: string) => request<{ ok: true }>("/api/login", "POST", { password }),
   signOut: () => request<{ ok: true }>("/api/login", "DELETE"),
   saveResponse: (cycleId: string, roomId: string, command: ResponseCommand) =>
     request<RoomResponse>(`/api/cycles/${cycleId}/rooms/${roomId}/response`, "PUT", command),

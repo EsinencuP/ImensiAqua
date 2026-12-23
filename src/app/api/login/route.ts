@@ -1,18 +1,15 @@
 import { getDb } from "@/db";
 import { loginRequest } from "@/lib/contracts";
-import { AppError } from "@/server/errors";
 import { parseBody, respond } from "@/server/http";
-import { endSession, expiredCookie, openSession, readSession, sessionCookie } from "@/server/web-access";
+import { endSession, expiredCookie, openSession, readSession, sessionCookie } from "@/server/panel";
 
 const reply = (cookie: string) => Response.json({ ok: true }, { headers: { "Set-Cookie": cookie, "Cache-Control": "no-store" } });
 
-/** Exchanges a one-time link for a browser session. */
+/** Opens the panel on the website with the shared password. */
 export function POST(request: Request) {
   return respond(async () => {
-    const { token } = await parseBody(request, loginRequest);
-    const session = await openSession(await getDb(), token, new Date());
-    if (!session) throw new AppError("unauthorized");
-    return reply(sessionCookie(session));
+    const { password } = await parseBody(request, loginRequest);
+    return reply(sessionCookie(await openSession(await getDb(), password, new Date())));
   });
 }
 

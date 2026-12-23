@@ -5,9 +5,9 @@ import { AppError } from "./errors";
 import { verifyInitData, type TelegramUser } from "./init-data";
 import { ensureFirstAdmin } from "./admin";
 import { registerNewcomer } from "./newcomers";
-import { findEmployee, type Employee } from "./ordering";
+import { findEmployee, type Actor, type Employee } from "./ordering";
 import { createTelegram } from "./telegram";
-import { findWebAdmin, readSession } from "./web-access";
+import { assertSession, PANEL, readSession } from "./panel";
 
 export function botToken(): string {
   const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -28,13 +28,6 @@ export async function respond(action: () => Promise<Response>): Promise<Response
   }
 }
 
-type Context = {
-  db: Db;
-  employee: Employee;
-  /** Name of the browser access, null for a request from Telegram. */
-  webLabel: string | null;
-};
-
 /** Someone who opened the app without access appears in the panel, just like after pressing Start. */
 async function recognize(db: Db, user: TelegramUser, request: Request): Promise<Employee> {
   try {
@@ -48,22 +41,36 @@ async function recognize(db: Db, user: TelegramUser, request: Request): Promise<
   }
 }
 
-/** Authenticates with Telegram init data, or with a browser session where `allowWeb` is set. */
-export function handle(
-  request: Request, action: (context: Context) => Promise<unknown>, { allowWeb = false } = {},
-): Promise<Response> {
+type Action<Who> = (context: { db: Db; employee: Who }) => Promise<unknown>;
+
+async function findTelegramEmployee(request: Request): Promise<{ db: Db; employee: Employee } | null> {
+  const [scheme, initData] = (request.headers.get("authorization") ?? "").split(" ", 2);
+  const user = scheme === "tma" && initData ? verifyInitData(initData, botToken(), new Date()) : null;
+  if (!user) return null;
+  const db = await getDb();
+  await ensureFirstAdmin(db, user, process.env.INITIAL_ADMIN_TELEGRAM_ID);
+  return { db, employee: await recognize(db, user, request) };
+}
+
+/** Runs an action for an employee signed in through Telegram. */
+export function handle(request: Request, action: Action<Employee>): Promise<Response> {
   return respond(async () => {
-    const [scheme, initData] = (request.headers.get("authorization") ?? "").split(" ", 2);
-    const user = scheme === "tma" && initData ? verifyInitData(initData, botToken(), new Date()) : null;
-    const session = !user && allowWeb ? readSession(request) : null;
-    if (!user && !session) throw new AppError("unauthorized");
-    const db = await getDb();
-    let context: Context;
-    if (user) {
-      await ensureFirstAdmin(db, user, process.env.INITIAL_ADMIN_TELEGRAM_ID);
-      context = { db, employee: await recognize(db, user, request), webLabel: null };
-    } else {
-      context = { db, ...await findWebAdmin(db, session!, new Date()) };
+    const context = await findTelegramEmployee(request);
+    if (!context) throw new AppError("unauthorized");
+    return Response.json(await action(context), { headers: NO_STORE });
+  });
+}
+
+/** Also accepts the panel on the website. */
+export function handleAdmin(request: Request, action: Action<Actor>): Promise<Response> {
+  return respond(async () => {
+    let context: { db: Db; employee: Actor } | null = await findTelegramEmployee(request);
+    if (!context) {
+      const session = readSession(request);
+      if (!session) throw new AppError("unauthorized");
+      const db = await getDb();
+      await assertSession(db, session, new Date());
+      context = { db, employee: PANEL };
     }
     return Response.json(await action(context), { headers: NO_STORE });
   });

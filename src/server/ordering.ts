@@ -5,6 +5,8 @@ import type { AppState, PreferencesPatch, ResponseCommand, RoomResponse } from "
 import { AppError } from "./errors";
 
 export type Employee = typeof s.employees.$inferSelect;
+/** Who makes a change: an employee, or the panel on the website, which has no id. */
+export type Actor = Pick<Employee, "role" | "locale"> & { id: string | null; telegramId: number | null };
 type ResponseRow = Pick<typeof s.responses.$inferSelect, "status" | "water" | "version">;
 
 const NO_RESPONSE: RoomResponse = { state: "none", water: 0, version: 0 };
@@ -26,11 +28,12 @@ export async function getLimits(db: Db) {
   return { water: row?.maxWater ?? 20 };
 }
 
-async function assertRoomAccess(db: Db, employee: Employee, roomId: string) {
+async function assertRoomAccess(db: Db, actor: Actor, roomId: string) {
+  if (!actor.id) throw new AppError("forbidden");
   const [row] = await db.select({ id: s.rooms.id }).from(s.roomAssignments)
     .innerJoin(s.rooms, eq(s.rooms.id, s.roomAssignments.roomId))
     .where(and(
-      eq(s.roomAssignments.employeeId, employee.id),
+      eq(s.roomAssignments.employeeId, actor.id),
       eq(s.roomAssignments.roomId, roomId),
       eq(s.rooms.isActive, true),
     ));
@@ -111,11 +114,11 @@ export async function getState(db: Db, employee: Employee, now: Date): Promise<A
  * With the "admin" source the caller has checked the role: any room, also after closing.
  */
 export async function saveResponse(
-  db: Db, employee: Employee, target: { cycleId: string; roomId: string }, command: ResponseCommand, clock: () => Date,
+  db: Db, actor: Actor, target: { cycleId: string; roomId: string }, command: ResponseCommand, clock: () => Date,
   source: "mini_app" | "admin" = "mini_app",
 ): Promise<RoomResponse> {
   return db.transaction(async (tx) => {
-    if (source === "mini_app") await assertRoomAccess(tx, employee, target.roomId);
+    if (source === "mini_app") await assertRoomAccess(tx, actor, target.roomId);
 
     // Shared lock: rooms save in parallel, while closing the cycle has to wait for them.
     const [cycle] = await tx.select().from(s.cycles).where(eq(s.cycles.id, target.cycleId)).for("share");
@@ -134,7 +137,7 @@ export async function saveResponse(
     if (values.water > limits.water) throw new AppError("invalid");
 
     const match = and(eq(s.responses.cycleId, cycle.id), eq(s.responses.roomId, target.roomId));
-    const audit = { updatedBy: employee.id, source, updatedAt: now };
+    const audit = { updatedBy: actor.id, source, updatedAt: now };
     let saved: typeof s.responses.$inferSelect | undefined;
     if (command.expectedVersion > 0) {
       [saved] = await tx.update(s.responses)
@@ -156,7 +159,7 @@ export async function saveResponse(
     }
 
     await tx.insert(s.responseVersions).values({
-      ...values, responseId: saved.id, version: saved.version, changedBy: employee.id, source, createdAt: now,
+      ...values, responseId: saved.id, version: saved.version, changedBy: actor.id, source, createdAt: now,
     });
     return toView(saved);
   });

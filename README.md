@@ -31,8 +31,10 @@ The function needs `TICK_URL` (`https://<site>/api/tick`) and `TICK_SECRET`. The
 
 An administrator connects the office chat by adding the bot to it, or by sending `/start@<bot>` there to move messages to another chat.
 
-## Browser access
+## Panel on the website
 
-Administrators create a sign-in link in Telegram (People, "Вход с компьютера"). The link works once within 3 days and becomes a 90-day session in a `__Host-` cookie; the database stores only hashes. A session acts for the administrator who created it, ends together with them, and cannot create links or change administrators. Only `/api/admin` accepts it.
+Outside Telegram the site address opens the admin panel. It belongs to the office, not to a person: changes made there have no actor in the audit log. Everyone uses one password, which an administrator sets in Telegram (People, "Панель на сайте"). A new password signs every browser out.
 
-To see the panel this way in development, open `/admin?user=web`.
+A sign-in becomes a 90-day session in a `__Host-` cookie. The database stores only a scrypt hash of the password and hashes of the sessions. After ten attempts in 15 minutes sign-in is paused for everyone; open sessions keep working. The panel cannot change its password or administrators, and only `/api/admin` accepts it.
+
+To see the panel this way in development, open `/?user=web`.

@@ -102,7 +102,8 @@ export const responses = pgTable("responses", {
   /** No longer counted: every full bottle is exchanged for an empty one. Kept for answers saved earlier. */
   empties: integer("empties").notNull().default(0),
   version: integer("version").notNull().default(1),
-  updatedBy: uuid("updated_by").notNull().references(() => employees.id),
+  /** Null when changed in the panel on the website. */
+  updatedBy: uuid("updated_by").references(() => employees.id),
   source: responseSourceEnum("source").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
@@ -119,7 +120,7 @@ export const responseVersions = pgTable("response_versions", {
   status: responseStatusEnum("status").notNull(),
   water: integer("water").notNull(),
   empties: integer("empties").notNull().default(0),
-  changedBy: uuid("changed_by").notNull().references(() => employees.id),
+  changedBy: uuid("changed_by").references(() => employees.id),
   source: responseSourceEnum("source").notNull(),
   createdAt: createdAt(),
 }, (t) => [primaryKey({ columns: [t.responseId, t.version] })]);
@@ -135,6 +136,10 @@ export const officeSettings = pgTable("office_settings", {
   groupLocale: localeEnum("group_locale").notNull().default("ru"),
   botUsername: text("bot_username"),
   lastTickAt: timestamp("last_tick_at", { withTimezone: true }),
+  /** scrypt, "salt:hash". Null keeps the panel on the website closed. */
+  panelPasswordHash: text("panel_password_hash"),
+  loginAttempts: integer("login_attempts").notNull().default(0),
+  loginWindowAt: timestamp("login_window_at", { withTimezone: true }),
 }, (t) => [check("office_settings_single_row", sql`${t.id} = 1`)]);
 
 /** One row per message. The unique key is claimed before sending, which prevents duplicates. */
@@ -162,11 +167,17 @@ export const newcomers = pgTable("newcomers", {
   createdAt: createdAt(),
 });
 
-/** Admin panel access from a browser. A one-time link is exchanged for a session; only hashes are stored. */
+/** Browsers signed in to the panel on the website. Only hashes of their secrets are stored. */
+export const panelSessions = pgTable("panel_sessions", {
+  tokenHash: text("token_hash").primaryKey(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: createdAt(),
+});
+
+/** Unused since the panel has a shared password; drop it in the next release. */
 export const webAccess = pgTable("web_access", {
   id: uuid("id").primaryKey().defaultRandom(),
   label: text("label").notNull(),
-  /** The access works only while this administrator does. */
   createdBy: uuid("created_by").notNull().references(() => employees.id, { onDelete: "cascade" }),
   tokenHash: text("token_hash").notNull().unique(),
   isUsed: boolean("is_used").notNull().default(false),
@@ -177,12 +188,13 @@ export const webAccess = pgTable("web_access", {
 /** Append-only record of administrator actions. */
 export const auditLog = pgTable("audit_log", {
   id: uuid("id").primaryKey().defaultRandom(),
-  actorId: uuid("actor_id").notNull().references(() => employees.id),
+  /** Null for actions made in the panel on the website. */
+  actorId: uuid("actor_id").references(() => employees.id),
   action: text("action").notNull(),
   entityId: uuid("entity_id"),
   before: jsonb("before"),
   after: jsonb("after"),
-  /** Name of the browser access used, null for actions made in Telegram. */
+  /** Unused, drop together with web_access. */
   webAccess: text("web_access"),
   createdAt: createdAt(),
 }, (t) => [index("audit_log_created_idx").on(t.createdAt)]);

@@ -10,7 +10,7 @@ Decision of the owner on 2026-12-23, replacing the requirements: empty bottles a
 - Anyone who opens the bot or the app appears in the panel; one form gives them access and a room, and the bot tells them.
 - The first admin screen shows the total, rooms without an answer and everything that needs attention.
 - An administrator can answer for a room (corrected totals go to the chat), skip a date and cancel a delivery.
-- The panel opens on a computer with a one-time link.
+- Outside Telegram the site address opens the admin panel. It is shared by the office and protected by one password.
 - Every screen is readable from 320 px to desktop, in both languages and themes.
 
 ## Next increments

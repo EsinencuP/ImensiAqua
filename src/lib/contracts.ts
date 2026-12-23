@@ -48,7 +48,7 @@ export type AppState = {
 
 export type ErrorCode =
   | "unauthorized" | "unknown_user" | "forbidden" | "invalid" | "closed" | "conflict"
-  | "duplicate" | "self_lockout" | "telegram_only" | "room_disabled" | "internal";
+  | "duplicate" | "self_lockout" | "telegram_only" | "room_disabled" | "rate_limited" | "internal";
 export type ErrorBody = { error: ErrorCode; telegramId?: number; isDisabled?: boolean; current?: RoomResponse };
 
 // Administration
@@ -94,6 +94,7 @@ export type Placement = z.infer<typeof placementFields>;
 const limitFields = z.object({ water: z.number().int().min(1).max(1000) });
 const id = z.uuid().nullable();
 
+export const MIN_PASSWORD = 8;
 export const adminCommand = z.discriminatedUnion("action", [
   z.object({ action: z.literal("saveSlot"), id, slot: slotFields.refine((slot) => findSlotProblem(slot) === null) }),
   z.object({ action: z.literal("deleteSlot"), id: z.uuid() }),
@@ -106,22 +107,20 @@ export const adminCommand = z.discriminatedUnion("action", [
   z.object({ action: z.literal("setDelivery"), id: z.uuid(), cancelled: z.boolean() }),
   z.object({ action: z.literal("saveGroupLocale"), locale: z.enum(locales) }),
   z.object({ action: z.literal("hideNewcomer"), telegramId: z.number().int() }),
-  z.object({ action: z.literal("revokeAccess"), id: z.uuid() }),
+  z.object({ action: z.literal("setPanelPassword"), password: z.string().min(MIN_PASSWORD).max(100).nullable() }),
 ]);
-export const accessRequest = z.object({ label: z.string().trim().min(1).max(60) });
-export const loginRequest = z.object({ token: z.string().min(1).max(100) });
+export const loginRequest = z.object({ password: z.string().min(1).max(100) });
 export type Newcomer = { telegramId: number; displayName: string; username: string | null; locale: Locale };
-export type WebAccess = { id: string; label: string; isUsed: boolean; expiresAt: string };
 export type AdminCommand = z.infer<typeof adminCommand>;
 export type Slot = z.infer<typeof slotFields>;
 export type Room = z.infer<typeof roomFields>;
 export type Person = z.infer<typeof personFields>;
 
 type CycleView = { opensAt: string; closesAt: string; deliveryDate: string | null; deliveryTime: string | null };
-export type CollectionRoom = { id: string; number: string; response: RoomResponse; answeredBy: string | null };
+export type CollectionRoom = { id: string; number: string; response: RoomResponse; /** Null when answered in the panel. */ answeredBy: string | null };
 export type AdminState = {
   serverNow: string;
-  me: { id: string; locale: Locale };
+  me: { id: string | null; locale: Locale };
   slots: (Slot & { id: string })[];
   rooms: (Room & { id: string })[];
   people: (Person & { id: string; botConnected: boolean })[];
@@ -133,7 +132,7 @@ export type AdminState = {
   next: CycleView | null;
   upcoming: { id: string; orderDate: string; isSkipped: boolean }[];
   newcomers: Newcomer[];
-  /** Null in a browser session: access is managed only in Telegram. */
-  webAccess: WebAccess[] | null;
+  /** Null in the panel on the website: its password is managed only in Telegram. */
+  panel: { isReady: boolean; sessions: number } | null;
   notifications: { isRunning: boolean; botUsername: string | null; group: { title: string; locale: Locale } | null };
 };

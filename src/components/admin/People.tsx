@@ -3,8 +3,8 @@
 import { useState } from "react";
 import type { AdminState, Locale, Newcomer, Person, Placement } from "@/lib/contracts";
 import type { AdminMessages } from "@/lib/i18n-admin";
-import { Access } from "./Access";
 import type { RunCommand } from "./AdminApp";
+import { PanelAccess } from "./PanelAccess";
 import { Check, Editor, Field, fieldClass, listClass, pillClass, primaryClass, rowClass, selectClass } from "./ui";
 
 type Props = { state: AdminState; a: AdminMessages; run: RunCommand };
@@ -32,7 +32,7 @@ function PersonEditor({ person, newcomer, state, a, run, onClose }: EditorProps)
   const kind = chosenKind ?? (primary ? "backup" : "primary");
   const roomHint = !number ? a.optional : !room ? a.roomWillBeCreated : primary ? (kind === "primary" ? a.replacesPrimary : a.currentPrimary)(primary.displayName) : undefined;
   const isMe = person?.id === state.me.id;
-  const isBrowser = state.webAccess === null;
+  const isBrowser = state.panel === null;
   // The server enforces the same rules.
   const isLocked = isMe || (isBrowser && person?.role === "admin");
   const set = (patch: Partial<typeof draft>) => { setDraft((current) => ({ ...current, ...patch })); setError(null); };
@@ -114,7 +114,7 @@ function Newcomers({ state, a, run, onAdd }: Props & { onAdd: (newcomer: Newcome
   );
 }
 
-export function People({ state, locale, a, run, onState }: Props & { locale: Locale; onState: (state: AdminState) => void }) {
+export function People({ state, a, run }: Props) {
   const [editing, setEditing] = useState<{ person: SavedPerson | null; newcomer: Newcomer | null } | null>(null);
   return (
     <div className="flex flex-col gap-4">
@@ -137,7 +137,7 @@ export function People({ state, locale, a, run, onState }: Props & { locale: Loc
           );
         })}
       </ul>
-      {state.webAccess && <Access items={state.webAccess} locale={locale} a={a} run={run} onState={onState} />}
+      {state.panel && <PanelAccess panel={state.panel} a={a} run={run} />}
       {editing && <PersonEditor {...editing} state={state} a={a} run={run} onClose={() => setEditing(null)} />}
     </div>
   );

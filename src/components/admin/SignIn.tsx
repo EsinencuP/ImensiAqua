@@ -1,52 +1,42 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ApiError, api } from "@/lib/client";
-import type { Locale } from "@/lib/contracts";
-import { messages } from "@/lib/i18n";
-import { adminMessages } from "@/lib/i18n-admin";
-import { useTelegramShell } from "@/lib/use-telegram";
-import { Notice, TopBar } from "../Shell";
-import { primaryClass } from "./ui";
+import type { AdminMessages } from "@/lib/i18n-admin";
+import { Notice } from "../Shell";
+import { Field, fieldClass, primaryClass } from "./ui";
 
-/** Opening the link changes nothing: it is spent only by the button, so previews and scanners cannot use it up. */
-export function SignIn() {
-  const [locale, setLocale] = useState<Locale>("ru");
-  const [token, setToken] = useState<string | null>(null);
-  const [problem, setProblem] = useState<"invalid" | "network" | null>(null);
+/** The shared password of the panel. The browser remembers a successful sign-in. */
+export function SignIn({ a, onDone }: { a: AdminMessages; onDone: () => Promise<void> }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const a = adminMessages[locale];
-  useTelegramShell();
-  useEffect(() => { setToken(window.location.hash.slice(1)); }, []);
-  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
 
-  const signIn = async () => {
+  const submit = async () => {
     setSaving(true);
-    setProblem(null);
+    setError(null);
     try {
-      await api.signIn(token ?? "");
-      window.location.replace(`/admin${window.location.search}`);
-    } catch (error) {
-      if (!(error instanceof ApiError)) throw error;
-      setProblem(error.body.error === "network" || error.body.error === "internal" ? "network" : "invalid");
+      await api.signIn(password);
+      await onDone();
+    } catch (problem) {
+      if (!(problem instanceof ApiError)) throw problem;
+      const { error: code } = problem.body;
+      setError(code === "unauthorized" ? a.wrongPassword : code === "rate_limited" ? a.tooManyAttempts : a.signInFailed);
+    } finally {
       setSaving(false);
     }
   };
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-xl flex-col">
-      <header className="px-5 pt-[max(0.75rem,env(safe-area-inset-top))] pb-4">
-        <TopBar locale={locale} t={messages[locale]} view="admin" isAdmin={false} onLocale={setLocale} />
-      </header>
-      {token === "" || problem === "invalid" ? (
-        <Notice title={a.linkInvalid}><p className="text-soft">{a.linkInvalidHint}</p></Notice>
-      ) : (
-        <Notice title={a.signInTitle}>
-          <p className="text-soft">{a.signInHint}</p>
-          {problem === "network" && <p role="alert" className="text-bad">{messages[locale].loadFailed}</p>}
-          <button type="button" className={primaryClass} disabled={saving || !token} onClick={() => void signIn()}>{a.signIn}</button>
-        </Notice>
-      )}
-    </main>
+    <Notice title={a.signInTitle}>
+      <form className="flex w-full max-w-sm flex-col gap-4" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+        <Field label={a.password}>{(id) => (
+          <input id={id} type="password" required maxLength={100} autoComplete="current-password" className={fieldClass} value={password} onChange={(event) => { setPassword(event.target.value); setError(null); }} />
+        )}</Field>
+        {error && <p role="alert" className="text-bad">{error}</p>}
+        <button className={`${primaryClass} self-start`} disabled={saving}>{saving ? a.signingIn : a.signIn}</button>
+      </form>
+      <p className="max-w-prose text-soft">{a.signInHint}</p>
+    </Notice>
   );
 }
