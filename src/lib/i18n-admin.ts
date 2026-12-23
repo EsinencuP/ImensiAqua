@@ -59,7 +59,7 @@ const ru = {
   save: "Сохранить",
   saving: "Сохраняем…",
   saved: "Сохранено",
-  cancel: "Не сохранять",
+  cancel: "Отмена",
   remove: "Удалить день",
   confirmRemove: "Точно удалить? Нажмите ещё раз",
   problems: {
@@ -138,7 +138,7 @@ const ro: AdminMessages = {
   save: "Salvează",
   saving: "Se salvează…",
   saved: "Salvat",
-  cancel: "Nu salva",
+  cancel: "Renunță",
   remove: "Șterge ziua",
   confirmRemove: "Sigur ștergeți? Apăsați din nou",
   problems: {

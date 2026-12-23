@@ -53,7 +53,11 @@ function SlotEditor({ slot, taken, locale, a, run, onClose }: { slot: SavedSlot 
       )}
     >
       <Field label={a.weekday}>{(id) => (
-        <select id={id} className={fieldClass} value={draft.weekday} onChange={(e) => set({ weekday: Number(e.target.value) })}>{dayOptions(taken)}</select>
+        <select id={id} className={fieldClass} value={draft.weekday} onChange={(e) => {
+          // Delivery keeps its distance from the collection day.
+          const weekday = Number(e.target.value);
+          set({ weekday, deliveryWeekday: ((draft.deliveryWeekday - draft.weekday + weekday + 6) % 7) + 1 });
+        }}>{dayOptions(taken)}</select>
       )}</Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label={a.opens}>{(id) => <input id={id} type="time" required className={fieldClass} value={draft.opensAt} onChange={(e) => set({ opensAt: e.target.value })} />}</Field>

@@ -71,6 +71,13 @@ describe("schedule", () => {
     expect(await codeOf(run({ action: "reopenCycle" }, at("17:32")))).toBe("invalid");
   });
 
+  it("shows the open collection even when a closed one started later", async () => {
+    await db.insert(s.cycles).values({ status: "closed", opensAt: at("10:00"), closesAt: at("11:00") });
+    const state = await saveSlot({}, null, at("12:00"));
+    expect(state.current).toMatchObject({ isOpen: true, opensAt: at("09:00").toISOString() });
+    expect((await getState(db, ana, at("12:00"))).cycle?.isOpen).toBe(true);
+  });
+
   it("closes at once when the new closing time has passed", async () => {
     const id = (await saveSlot()).slots[0]!.id;
     await syncCycles(db, at("10:00"));

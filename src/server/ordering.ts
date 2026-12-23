@@ -37,6 +37,14 @@ async function assertRoomAccess(db: Db, employee: Employee, roomId: string) {
   if (!row) throw new AppError("forbidden");
 }
 
+/** The open collection, or the most recent closed one when none is open. */
+export async function findCurrentCycle(db: Db) {
+  const [cycle] = await db.select().from(s.cycles)
+    .where(inArray(s.cycles.status, ["open", "closed"]))
+    .orderBy(desc(eq(s.cycles.status, "open")), desc(s.cycles.opensAt)).limit(1);
+  return cycle;
+}
+
 export async function getState(db: Db, employee: Employee, now: Date): Promise<AppState> {
   const rooms = await db.select({ id: s.rooms.id, number: s.rooms.number }).from(s.roomAssignments)
     .innerJoin(s.rooms, eq(s.rooms.id, s.roomAssignments.roomId))
@@ -44,8 +52,7 @@ export async function getState(db: Db, employee: Employee, now: Date): Promise<A
     .orderBy(asc(s.rooms.number));
   const roomIds = rooms.map((room) => room.id);
 
-  const [cycle] = await db.select().from(s.cycles)
-    .where(inArray(s.cycles.status, ["open", "closed"])).orderBy(desc(s.cycles.opensAt)).limit(1);
+  const cycle = await findCurrentCycle(db);
   const [next] = await db.select({ opensAt: s.cycles.opensAt }).from(s.cycles)
     .where(and(eq(s.cycles.status, "planned"), gt(s.cycles.opensAt, now))).orderBy(asc(s.cycles.opensAt)).limit(1);
 

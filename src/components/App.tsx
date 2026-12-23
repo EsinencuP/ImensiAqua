@@ -135,7 +135,7 @@ export function App() {
             room={room} limits={state.limits} isOpen={isOpen} saving={saving} error={saveError} t={t} onSave={save}
           />
         )
-        : <Notice title={t.notExpected} />)}
+        : isOpen && <Notice title={t.notExpected} />)}
     </main>
   );
 }

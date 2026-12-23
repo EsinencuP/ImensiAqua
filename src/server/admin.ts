@@ -1,11 +1,11 @@
-import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import * as s from "@/db/schema";
 import type { AdminCommand, AdminState } from "@/lib/contracts";
 import { isoWeekday, officeDate } from "@/lib/office-time";
 import { AppError } from "./errors";
 import type { TelegramUser } from "./init-data";
-import { getLimits, type Employee } from "./ordering";
+import { findCurrentCycle, getLimits, type Employee } from "./ordering";
 import { lockSchedule, planCycle, syncCycles } from "./schedule";
 
 /** The only way to become an administrator without another one: a Telegram ID set in the server environment. */
@@ -39,8 +39,7 @@ export async function getAdminState(db: Db, employee: Employee, now: Date): Prom
     db.select().from(s.employees).orderBy(asc(s.employees.displayName)),
     db.select().from(s.roomAssignments),
   ]);
-  const [current] = await db.select().from(s.cycles)
-    .where(inArray(s.cycles.status, ["open", "closed"])).orderBy(desc(s.cycles.opensAt)).limit(1);
+  const current = await findCurrentCycle(db);
   const [next] = await db.select().from(s.cycles)
     .where(and(eq(s.cycles.status, "planned"), gt(s.cycles.opensAt, now))).orderBy(asc(s.cycles.opensAt)).limit(1);
   const view = (cycle: typeof s.cycles.$inferSelect) => ({
