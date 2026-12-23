@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-montserrat), system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-sky: var(--sky);
+  --color-mist: var(--mist);
+  --color-control: var(--control);
+  --color-action: var(--action);
+  --color-on-action: var(--on-action);
+  --color-ok: var(--ok);
+  --color-bad: var(--bad);
+  --color-navy: #02234f;
+}
+
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --ink: #02234f;
+  --soft: #4d6486;
+  --line: #9cc6e8;
+  --sky: #c3e5fd;
+  --floor: #96cffa;
+  --mist: #e6f4fe;
+  --control: #ffffff;
+  --glass: #ffffff;
+  --water: #55b3f8;
+  --water-back: #a5d7fc;
+  --outline: #2f8fdc;
+  --action: #02234f;
+  --on-action: #ffffff;
+  --ok: #17704a;
+  --bad: #b3261e;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #04152f;
+  --ink: #eef6ff;
+  --soft: #a9bfdc;
+  --line: #3a6594;
+  --sky: #0c3a6b;
+  --floor: #10508e;
+  --mist: #0b2850;
+  --control: #1a5c9c;
+  --glass: #dcefff;
+  --outline: #7cc4fa;
+  --action: #8fd0ff;
+  --on-action: #02234f;
+  --ok: #7ad7a8;
+  --bad: #ffa39b;
+}
+
+@layer base {
+  html { background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
+  button, select { cursor: pointer; }
+  button:disabled { cursor: default; }
+  button, input, select { touch-action: manipulation; }
+  :focus-visible { outline: 3px solid var(--outline); outline-offset: 2px; }
+}
+
+/* A horizon line: the bottle stands on the floor of the scene. */
+.scene { background: linear-gradient(var(--sky) 70%, var(--floor) 70%); }
+
+/* Water moves only when the quantity changes. */
+.wave { transition: transform 700ms cubic-bezier(0.22, 1, 0.36, 1); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition: none !important; animation: none !important; }
+}

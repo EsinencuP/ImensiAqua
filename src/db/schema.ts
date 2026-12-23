@@ -1,0 +1,136 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint, boolean, check, date, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid,
+} from "drizzle-orm/pg-core";
+import type { Reminder } from "@/lib/contracts";
+
+export const localeEnum = pgEnum("locale", ["ru", "ro"]);
+export const roleEnum = pgEnum("role", ["employee", "admin"]);
+export const assignmentKindEnum = pgEnum("assignment_kind", ["primary", "backup", "member"]);
+export const cycleStatusEnum = pgEnum("cycle_status", ["planned", "open", "closed", "archived", "cancelled"]);
+/** "withdrawn" means the room is back to "no answer"; it is never the same as "no water needed". */
+export const responseStatusEnum = pgEnum("response_status", ["submitted", "withdrawn"]);
+export const responseSourceEnum = pgEnum("response_source", ["mini_app", "admin", "recurring"]);
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+
+export const rooms = pgTable("rooms", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  number: text("number").notNull().unique(),
+  floor: text("floor"),
+  department: text("department"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: createdAt(),
+});
+
+export const employees = pgTable("employees", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  telegramId: bigint("telegram_id", { mode: "number" }).notNull().unique(),
+  displayName: text("display_name").notNull(),
+  role: roleEnum("role").notNull().default("employee"),
+  locale: localeEnum("locale").notNull().default("ru"),
+  preferredRoomId: uuid("preferred_room_id").references(() => rooms.id, { onDelete: "set null" }),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: createdAt(),
+});
+
+export const roomAssignments = pgTable("room_assignments", {
+  employeeId: uuid("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" }),
+  roomId: uuid("room_id").notNull().references(() => rooms.id, { onDelete: "cascade" }),
+  kind: assignmentKindEnum("kind").notNull().default("member"),
+}, (t) => [
+  primaryKey({ columns: [t.employeeId, t.roomId] }),
+  index("room_assignments_room_idx").on(t.roomId),
+  uniqueIndex("room_assignments_one_primary").on(t.roomId).where(sql`${t.kind} = 'primary'`),
+]);
+
+/** Weekly template set by the administrator. Times are office wall-clock times, HH:MM. */
+export const scheduleSlots = pgTable("schedule_slots", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  /** ISO weekday: 1 is Monday. One collection per day keeps cycles from overlapping. */
+  weekday: integer("weekday").notNull().unique(),
+  opensAt: text("opens_at").notNull(),
+  closesAt: text("closes_at").notNull(),
+  reminders: jsonb("reminders").$type<Reminder[]>().notNull(),
+  deliveryWeekday: integer("delivery_weekday").notNull(),
+  deliveryTime: text("delivery_time"),
+  deliveryReminderAt: text("delivery_reminder_at"),
+  createdAt: createdAt(),
+}, (t) => [
+  check("schedule_slots_weekdays", sql`${t.weekday} between 1 and 7 and ${t.deliveryWeekday} between 1 and 7`),
+  check("schedule_slots_closes_after_opens", sql`${t.closesAt} > ${t.opensAt}`),
+]);
+
+export const cycles = pgTable("cycles", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  status: cycleStatusEnum("status").notNull().default("planned"),
+  opensAt: timestamp("opens_at", { withTimezone: true }).notNull(),
+  closesAt: timestamp("closes_at", { withTimezone: true }).notNull(),
+  deliveryDate: date("delivery_date"),
+  /** Office date of a scheduled collection; null for one opened outside the schedule. */
+  orderDate: date("order_date").unique(),
+  // Copied from the template, so later edits do not rewrite finished collections.
+  deliveryTime: text("delivery_time"),
+  deliveryReminderAt: text("delivery_reminder_at"),
+  reminders: jsonb("reminders").$type<Reminder[]>().notNull().default([]),
+  createdAt: createdAt(),
+}, (t) => [
+  check("cycles_closes_after_opens", sql`${t.closesAt} > ${t.opensAt}`),
+  uniqueIndex("cycles_single_open").on(t.status).where(sql`${t.status} = 'open'`),
+  index("cycles_opens_at_idx").on(t.opensAt),
+]);
+
+/** Rooms expected to answer, fixed when the cycle opens so later directory changes do not rewrite history. */
+export const cycleRooms = pgTable("cycle_rooms", {
+  cycleId: uuid("cycle_id").notNull().references(() => cycles.id),
+  roomId: uuid("room_id").notNull().references(() => rooms.id),
+  excludedReason: text("excluded_reason"),
+}, (t) => [primaryKey({ columns: [t.cycleId, t.roomId] })]);
+
+export const responses = pgTable("responses", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  cycleId: uuid("cycle_id").notNull(),
+  roomId: uuid("room_id").notNull(),
+  status: responseStatusEnum("status").notNull(),
+  water: integer("water").notNull(),
+  empties: integer("empties").notNull(),
+  version: integer("version").notNull().default(1),
+  updatedBy: uuid("updated_by").notNull().references(() => employees.id),
+  source: responseSourceEnum("source").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  foreignKey({ columns: [t.cycleId, t.roomId], foreignColumns: [cycleRooms.cycleId, cycleRooms.roomId] }),
+  uniqueIndex("responses_cycle_room").on(t.cycleId, t.roomId),
+  index("responses_room_idx").on(t.roomId),
+  check("responses_non_negative", sql`${t.water} >= 0 and ${t.empties} >= 0`),
+]);
+
+/** Append-only history: one row for every saved version of a response. */
+export const responseVersions = pgTable("response_versions", {
+  responseId: uuid("response_id").notNull().references(() => responses.id),
+  version: integer("version").notNull(),
+  status: responseStatusEnum("status").notNull(),
+  water: integer("water").notNull(),
+  empties: integer("empties").notNull(),
+  changedBy: uuid("changed_by").notNull().references(() => employees.id),
+  source: responseSourceEnum("source").notNull(),
+  createdAt: createdAt(),
+}, (t) => [primaryKey({ columns: [t.responseId, t.version] })]);
+
+/** Single row. Limits are proposed defaults until the office confirms them. */
+export const officeSettings = pgTable("office_settings", {
+  id: integer("id").primaryKey().default(1),
+  maxWater: integer("max_water").notNull().default(20),
+  maxEmpties: integer("max_empties").notNull().default(40),
+}, (t) => [check("office_settings_single_row", sql`${t.id} = 1`)]);
+
+/** Append-only record of administrator actions. */
+export const auditLog = pgTable("audit_log", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  actorId: uuid("actor_id").notNull().references(() => employees.id),
+  action: text("action").notNull(),
+  entityId: uuid("entity_id"),
+  before: jsonb("before"),
+  after: jsonb("after"),
+  createdAt: createdAt(),
+}, (t) => [index("audit_log_created_idx").on(t.createdAt)]);
