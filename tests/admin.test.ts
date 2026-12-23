@@ -110,6 +110,8 @@ describe("schedule", () => {
     expect(valid({})).toBe(true);
     expect(valid({ closesAt: "09:00", reminders: [] })).toBe(false);
     expect(valid({ reminders: [{ audience: "group", time: "18:00" }] })).toBe(false);
+    expect(valid({ reminders: [{ audience: "group", time: "15:10" }] })).toBe(false);
+    expect(valid({ deliveryReminderAt: "09:05" })).toBe(false);
     expect(valid({ opensAt: "25:00" })).toBe(false);
     await saveSlot();
     expect(await codeOf(saveSlot())).toBe("duplicate");

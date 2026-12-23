@@ -6,7 +6,7 @@ import { addDays, isoWeekday, officeDate, officeInstant } from "@/lib/office-tim
 type SlotRow = typeof s.scheduleSlots.$inferSelect;
 
 const HORIZON_DAYS = 14;
-/** Serializes schedule work between requests and the future background job. */
+/** Serializes schedule work between requests and the background job. */
 const SCHEDULE_LOCK = 7201;
 
 export const lockSchedule = (db: Db) => db.execute(sql`select pg_advisory_xact_lock(${SCHEDULE_LOCK})`);

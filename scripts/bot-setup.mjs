@@ -1,5 +1,5 @@
 // Connects the bot to a deployed site: npm run bot:setup -- https://example.vercel.app
-import { webhookSecret } from "../src/server/webhook-secret.ts";
+import { tickSecret, webhookSecret } from "../src/server/webhook-secret.ts";
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
 const site = process.argv[2] && new URL(process.argv[2]).origin;
@@ -29,7 +29,8 @@ if (probe.status !== 200) {
   process.exit(1);
 }
 
-await call("setWebhook", { url: webhook, secret_token: webhookSecret(token), allowed_updates: ["message"] });
+await call("setWebhook", { url: webhook, secret_token: webhookSecret(token), allowed_updates: ["message", "my_chat_member"] });
 await call("setChatMenuButton", { menu_button: { type: "web_app", text: "ImensiAqua", web_app: { url: `${site}/` } } });
 const { username } = await call("getMe");
 console.log(`@${username} now answers through ${webhook}`);
+if (process.argv.includes("--print-tick-secret")) console.log(`TICK_SECRET=${tickSecret(token)}`);

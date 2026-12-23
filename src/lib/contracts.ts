@@ -63,13 +63,18 @@ export type Audience = (typeof audiences)[number];
 const reminder = z.object({ audience: z.enum(audiences), time: clockTime });
 export type Reminder = z.infer<typeof reminder>;
 
-type SlotTimes = { opensAt: string; closesAt: string; reminders: Reminder[] };
-export type SlotProblem = "closes_before_opens" | "reminder_outside";
+type SlotTimes = { opensAt: string; closesAt: string; reminders: Reminder[]; deliveryReminderAt: string | null };
+export type SlotProblem = "closes_before_opens" | "reminder_outside" | "reminder_not_quarter";
+
+/** The background job runs this often, so reminders can only be set to these minutes. */
+export const TICK_MINUTES = 15;
+const isOnTick = (time: string) => Number(time.slice(3)) % TICK_MINUTES === 0;
 
 /** Shared by the form and the server. HH:MM strings compare in time order. */
-export function findSlotProblem({ opensAt, closesAt, reminders }: SlotTimes): SlotProblem | null {
+export function findSlotProblem({ opensAt, closesAt, reminders, deliveryReminderAt }: SlotTimes): SlotProblem | null {
   if (closesAt <= opensAt) return "closes_before_opens";
-  return reminders.some(({ time }) => time <= opensAt || time >= closesAt) ? "reminder_outside" : null;
+  if (reminders.some(({ time }) => time <= opensAt || time >= closesAt)) return "reminder_outside";
+  return [...reminders.map(({ time }) => time), deliveryReminderAt ?? "00:00"].every(isOnTick) ? null : "reminder_not_quarter";
 }
 
 const slotFields = z.object({
@@ -94,6 +99,7 @@ export const adminCommand = z.discriminatedUnion("action", [
   z.object({ action: z.literal("savePerson"), id, person: personFields }),
   z.object({ action: z.literal("saveLimits"), limits: limitFields }),
   z.object({ action: z.literal("reopenCycle") }),
+  z.object({ action: z.literal("saveGroupLocale"), locale: z.enum(locales) }),
 ]);
 export type AdminCommand = z.infer<typeof adminCommand>;
 export type Slot = z.infer<typeof slotFields>;
@@ -106,8 +112,9 @@ export type AdminState = {
   me: { id: string; locale: Locale };
   slots: (Slot & { id: string })[];
   rooms: (Room & { id: string })[];
-  people: (Person & { id: string })[];
+  people: (Person & { id: string; botConnected: boolean })[];
   limits: { water: number; empties: number };
   current: (CycleView & { isOpen: boolean; canReopen: boolean }) | null;
   next: CycleView | null;
+  notifications: { isRunning: boolean; botUsername: string | null; group: { title: string; locale: Locale } | null };
 };

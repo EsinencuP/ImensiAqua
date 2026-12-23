@@ -1,19 +1,17 @@
-# Increment 2: administrator settings
+# Increment 3: notifications
 
-Full scope: `docs/requirements.md`. Increment 1 (an employee answers for a room) is complete.
+Full scope: `docs/requirements.md`. Increments 1 (an employee answers for a room) and 2 (administrator settings) are complete.
 
 ## Done when
 
-- The administrator sets everything in the app: collection days, opening and closing times, reminders (time and audience), delivery day and time, returns reminder, rooms, people, responsible people, limits.
-- Collections open and close by this schedule in Chisinau time, once each, also after a restart.
-- Edits apply to the running and future collections; closed ones do not change. A closed one can be reopened today if the schedule now ends later.
-- A new room can answer in the running collection.
-- Only administrators get in; nobody can remove their own access. Every change is logged with old and new values.
-- The first administrator comes from `INITIAL_ADMIN_TELEGRAM_ID`.
+- At the configured times the office chat gets the opening, a reminder with unanswered rooms, preliminary totals and the delivery-day reminder.
+- Responsible people get one personal message listing only their unanswered rooms.
+- Repeated, parallel or late runs never send a message twice; stale reminders are skipped.
+- Administrators learn who could not be reached, and see in the panel whether the job runs.
+- An administrator connects the office chat by adding the bot to it.
 
 ## Next increments
 
-3. Bot and background job: group announcement, summary, reminders at the configured times.
 4. Admin: collection progress, manual corrections, one-off date changes and holidays.
 5. Supplier order: approval of a version, manual sending, protection against double sending.
 6. Delivery and returns, history, regular orders, analytics, Excel.

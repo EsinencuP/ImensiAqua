@@ -15,6 +15,9 @@ function wallClock(date: Date): number {
 /** Calendar date (YYYY-MM-DD) in the office. */
 export const officeDate = (date: Date) => new Date(wallClock(date)).toISOString().slice(0, 10);
 
+/** HH:MM in the office. */
+export const officeTime = (date: Date) => new Date(wallClock(date)).toISOString().slice(11, 16);
+
 /** Instant of an office date and HH:MM. A time skipped by the spring clock change moves one hour later. */
 export function officeInstant(day: string, time: string): Date {
   const wall = Date.parse(`${day}T${time}:00Z`);

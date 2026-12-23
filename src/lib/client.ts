@@ -8,6 +8,7 @@ type TelegramWebApp = {
   expand(): void;
   isVersionAtLeast(version: string): boolean;
   setHeaderColor(color: string): void;
+  openTelegramLink(url: string): void;
   onEvent(event: "themeChanged", handler: () => void): void;
   offEvent(event: "themeChanged", handler: () => void): void;
 };

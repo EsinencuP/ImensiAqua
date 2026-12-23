@@ -67,6 +67,7 @@ export function People({ state, a, run }: Props) {
                 <p className="text-lg font-bold break-words">{person.displayName}{person.id === state.me.id && <span className="ml-2 text-base font-semibold text-soft">{a.you}</span>}</p>
                 <p>{person.isActive ? a.roles[person.role] : a.noAccess}</p>
                 {rooms.length > 0 && <p className="text-soft">{a.tabs.rooms}: {rooms.join(", ")}</p>}
+                {person.isActive && !person.botConnected && <p className="text-sm text-bad">{a.notConnected}</p>}
                 <p className="text-sm text-soft tabular-nums">{a.telegramId}: {person.telegramId}</p>
               </div>
               <button type="button" className={`${pillClass} shrink-0`} aria-label={`${a.edit}: ${person.displayName}`} onClick={() => setEditing(person)}>{a.edit}</button>

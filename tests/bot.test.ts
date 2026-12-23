@@ -16,18 +16,20 @@ const start = (id: number, { text = "/start", type = "private", language_code = 
 beforeAll(async () => { await migrate(drizzle(client), { migrationsFolder: "drizzle" }); });
 afterAll(() => client.close());
 beforeEach(async () => {
-  await client.exec("truncate employees cascade");
+  await client.exec("truncate employees, office_settings cascade");
   await db.insert(s.employees).values([
-    { telegramId: 2, displayName: "Ana", locale: "ro" }, { telegramId: 3, displayName: "Gone", isActive: false },
+    { telegramId: 2, displayName: "Ana", locale: "ro" }, { telegramId: 3, displayName: "Gone", isActive: false }, { telegramId: 4, displayName: "Admin", role: "admin" },
   ]);
 });
 
 describe("answerUpdate", () => {
   it("gives an employee a button that opens the app, in their language", async () => {
+    expect((await db.select().from(s.employees)).find((e) => e.telegramId === 2)?.botConnected).toBe(false);
     expect(await answerUpdate(start(2), options)).toMatchObject({
       method: "sendMessage", chat_id: 2, text: expect.stringContaining("Bună ziua"),
       reply_markup: { inline_keyboard: [[{ web_app: { url: "https://app.test/" } }]] },
     });
+    expect((await db.select().from(s.employees)).find((e) => e.telegramId === 2)?.botConnected).toBe(true);
   });
   it("lets the configured first administrator in", async () => {
     expect(await answerUpdate(start(1, { text: "/start hello" }), options)).toHaveProperty("reply_markup");
@@ -48,6 +50,36 @@ describe("answerUpdate", () => {
     const answer = await answerUpdate(start(2, { language_code: "ro-MD" }), { ...options, getDb: () => Promise.reject(new Error("down")) });
     expect(answer?.text).toContain("temporar indisponibil");
     log.mockRestore();
+  });
+});
+
+describe("office chat", () => {
+  const added = (from: number, chatId = -10, status = "member") =>
+    ({ my_chat_member: { chat: { id: chatId, type: "group", title: "Office" }, from: { id: from }, new_chat_member: { status } } });
+  const chat = async () => (await db.select().from(s.officeSettings))[0]?.groupChatId ?? null;
+
+  it("is connected when an administrator adds the bot, and only then", async () => {
+    expect(await answerUpdate(added(2), options)).toBeNull();
+    expect(await chat()).toBeNull();
+    expect(await answerUpdate(added(4), options)).toMatchObject({ chat_id: -10, text: expect.stringContaining("подключён") });
+    expect(await chat()).toBe(-10);
+  });
+  it("moves only on an explicit command from an administrator", async () => {
+    await answerUpdate(added(4), options);
+    await answerUpdate(added(4, -20), options);
+    expect(await chat()).toBe(-10);
+    const command = (id: number) => ({ message: { text: "/start@test_bot connect", chat: { id: -20, type: "supergroup", title: "New" }, from: { id } } });
+    await answerUpdate(command(2), options);
+    expect(await chat()).toBe(-10);
+    await answerUpdate(command(4), options);
+    expect(await chat()).toBe(-20);
+  });
+  it("follows an upgrade to a supergroup and is cleared when the bot is removed", async () => {
+    await answerUpdate(added(4), options);
+    await answerUpdate({ message: { chat: { id: -10 }, migrate_to_chat_id: -100 } }, options);
+    expect(await chat()).toBe(-100);
+    await answerUpdate(added(4, -100, "kicked"), options);
+    expect(await chat()).toBeNull();
   });
 });
 

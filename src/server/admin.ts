@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, inArray, sql } from "drizzle-orm";
 import type { Db } from "@/db";
 import * as s from "@/db/schema";
-import type { AdminCommand, AdminState } from "@/lib/contracts";
+import { TICK_MINUTES, type AdminCommand, type AdminState } from "@/lib/contracts";
 import { isoWeekday, officeDate } from "@/lib/office-time";
 import { AppError } from "./errors";
 import type { TelegramUser } from "./init-data";
@@ -15,6 +15,9 @@ export async function ensureFirstAdmin(db: Db, user: TelegramUser, configuredId:
     .values({ telegramId: user.id, displayName: user.first_name ?? String(user.id), role: "admin" })
     .onConflictDoNothing({ target: s.employees.telegramId });
 }
+
+/** Two missed runs and a little slack mean that notifications have stopped. */
+const TICK_STALE_MS = (TICK_MINUTES * 2 + 10) * 60_000;
 
 function assertAdmin(employee: Employee) {
   if (employee.role !== "admin") throw new AppError("forbidden");
@@ -42,6 +45,7 @@ export async function getAdminState(db: Db, employee: Employee, now: Date): Prom
   const current = await findCurrentCycle(db);
   const [next] = await db.select().from(s.cycles)
     .where(and(eq(s.cycles.status, "planned"), gt(s.cycles.opensAt, now))).orderBy(asc(s.cycles.opensAt)).limit(1);
+  const [office] = await db.select().from(s.officeSettings);
   const view = (cycle: typeof s.cycles.$inferSelect) => ({
     opensAt: cycle.opensAt.toISOString(), closesAt: cycle.closesAt.toISOString(),
     deliveryDate: cycle.deliveryDate, deliveryTime: cycle.deliveryTime,
@@ -69,6 +73,11 @@ export async function getAdminState(db: Db, employee: Employee, now: Date): Prom
       canReopen: (await findReopening(db, now))?.cycle.id === current.id,
     } : null,
     next: next ? view(next) : null,
+    notifications: {
+      isRunning: !!office?.lastTickAt && +now - +office.lastTickAt < TICK_STALE_MS,
+      botUsername: office?.botUsername ?? null,
+      group: office?.groupChatId ? { title: office.groupTitle ?? "", locale: office.groupLocale } : null,
+    },
   };
 }
 
@@ -147,8 +156,10 @@ async function apply(tx: Db, employee: Employee, command: AdminCommand, now: Dat
         throw new AppError("self_lockout");
       }
       const [before] = command.id ? await tx.select().from(s.employees).where(eq(s.employees.id, command.id)) : [];
+      // Another Telegram account has not started the bot yet.
+      const connection = before && before.telegramId !== person.telegramId ? { botConnected: false } : {};
       const [after] = command.id
-        ? await tx.update(s.employees).set(person).where(eq(s.employees.id, command.id)).returning()
+        ? await tx.update(s.employees).set({ ...person, ...connection }).where(eq(s.employees.id, command.id)).returning()
         : await tx.insert(s.employees).values(person).returning();
       if (!after) throw new AppError("invalid");
       await audit(after.id, before, after);
@@ -159,6 +170,13 @@ async function apply(tx: Db, employee: Employee, command: AdminCommand, now: Dat
       const before = await getLimits(tx);
       await tx.insert(s.officeSettings).values({ id: 1, ...values }).onConflictDoUpdate({ target: s.officeSettings.id, set: values });
       await audit(null, before, command.limits);
+      return;
+    }
+    case "saveGroupLocale": {
+      const [before] = await tx.select({ groupLocale: s.officeSettings.groupLocale }).from(s.officeSettings);
+      const values = { groupLocale: command.locale };
+      await tx.insert(s.officeSettings).values({ id: 1, ...values }).onConflictDoUpdate({ target: s.officeSettings.id, set: values });
+      await audit(null, before, values);
       return;
     }
     case "reopenCycle": {

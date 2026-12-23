@@ -10,6 +10,8 @@ export const assignmentKindEnum = pgEnum("assignment_kind", ["primary", "backup"
 export const cycleStatusEnum = pgEnum("cycle_status", ["planned", "open", "closed", "archived", "cancelled"]);
 /** "withdrawn" means the room is back to "no answer"; it is never the same as "no water needed". */
 export const responseStatusEnum = pgEnum("response_status", ["submitted", "withdrawn"]);
+/** "sending" that never changes means an interrupted send with an unknown outcome; it is not repeated. */
+export const notificationStatusEnum = pgEnum("notification_status", ["sending", "sent", "retry", "failed", "unknown"]);
 export const responseSourceEnum = pgEnum("response_source", ["mini_app", "admin", "recurring"]);
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -31,6 +33,8 @@ export const employees = pgTable("employees", {
   locale: localeEnum("locale").notNull().default("ru"),
   preferredRoomId: uuid("preferred_room_id").references(() => rooms.id, { onDelete: "set null" }),
   isActive: boolean("is_active").notNull().default(true),
+  /** The person has started the bot, so it may write to them. */
+  botConnected: boolean("bot_connected").notNull().default(false),
   createdAt: createdAt(),
 });
 
@@ -122,7 +126,25 @@ export const officeSettings = pgTable("office_settings", {
   id: integer("id").primaryKey().default(1),
   maxWater: integer("max_water").notNull().default(20),
   maxEmpties: integer("max_empties").notNull().default(40),
+  groupChatId: bigint("group_chat_id", { mode: "number" }),
+  groupTitle: text("group_title"),
+  groupLocale: localeEnum("group_locale").notNull().default("ru"),
+  botUsername: text("bot_username"),
+  lastTickAt: timestamp("last_tick_at", { withTimezone: true }),
 }, (t) => [check("office_settings_single_row", sql`${t.id} = 1`)]);
+
+/** One row per message. The unique key is claimed before sending, which prevents duplicates. */
+export const notifications = pgTable("notifications", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  key: text("key").notNull().unique(),
+  cycleId: uuid("cycle_id").references(() => cycles.id, { onDelete: "cascade" }),
+  chatId: bigint("chat_id", { mode: "number" }).notNull(),
+  status: notificationStatusEnum("status").notNull(),
+  attempts: integer("attempts").notNull().default(1),
+  error: text("error"),
+  createdAt: createdAt(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("notifications_cycle_idx").on(t.cycleId)]);
 
 /** Append-only record of administrator actions. */
 export const auditLog = pgTable("audit_log", {

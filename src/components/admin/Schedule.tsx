@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { audiences, findSlotProblem, type AdminState, type Audience, type Locale, type Slot } from "@/lib/contracts";
+import { getTelegram } from "@/lib/client";
+import { audiences, findSlotProblem, TICK_MINUTES, type AdminState, type Audience, type Locale, type Slot } from "@/lib/contracts";
 import { formatMoment } from "@/lib/i18n";
 import { weekdayName, type AdminMessages } from "@/lib/i18n-admin";
 import type { RunCommand } from "./AdminApp";
@@ -10,6 +11,7 @@ import { Editor, Field, fieldClass, pillClass, primaryClass } from "./ui";
 type Props = { state: AdminState; locale: Locale; a: AdminMessages; run: RunCommand };
 type SavedSlot = AdminState["slots"][number];
 
+const TICK_SECONDS = TICK_MINUTES * 60;
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
 
 function SlotEditor({ slot, taken, locale, a, run, onClose }: { slot: SavedSlot | null; taken: number[]; onClose: () => void } & Omit<Props, "state">) {
@@ -68,7 +70,7 @@ function SlotEditor({ slot, taken, locale, a, run, onClose }: { slot: SavedSlot 
         <legend className="float-left mb-1 font-semibold">{a.reminders}</legend>
         {draft.reminders.map((reminder, index) => (
           <div key={index} className="grid grid-cols-[1fr_auto] items-center gap-2 sm:grid-cols-[8rem_1fr_auto]">
-            <input type="time" required aria-label={a.time} className={fieldClass} value={reminder.time} onChange={(e) => setReminder(index, { time: e.target.value })} />
+            <input type="time" step={TICK_SECONDS} required aria-label={a.time} className={fieldClass} value={reminder.time} onChange={(e) => setReminder(index, { time: e.target.value })} />
             <select aria-label={a.audienceLabel} className={`${fieldClass} order-last col-span-2 mb-2 sm:order-none sm:col-span-1 sm:mb-0`} value={reminder.audience} onChange={(e) => setReminder(index, { audience: e.target.value as Audience })}>
               {audiences.map((audience) => <option key={audience} value={audience}>{a.audience[audience]}</option>)}
             </select>
@@ -91,7 +93,7 @@ function SlotEditor({ slot, taken, locale, a, run, onClose }: { slot: SavedSlot 
         )}</Field>
       </div>
       <Field label={a.deliveryReminder} hint={a.optional}>{(id) => (
-        <input id={id} type="time" className={fieldClass} value={draft.deliveryReminderAt ?? ""} onChange={(e) => set({ deliveryReminderAt: e.target.value || null })} />
+        <input id={id} type="time" step={TICK_SECONDS} className={fieldClass} value={draft.deliveryReminderAt ?? ""} onChange={(e) => set({ deliveryReminderAt: e.target.value || null })} />
       )}</Field>
     </Editor>
   );
@@ -104,6 +106,46 @@ function Timeline({ rows }: { rows: [time: string, text: string][] }) {
         <li key={index} className="flex gap-4"><span className="w-12 shrink-0 font-semibold tabular-nums">{time}</span><span>{text}</span></li>
       ))}
     </ol>
+  );
+}
+
+function Notifications({ state, a, run }: Omit<Props, "locale">) {
+  const [error, setError] = useState<string | null>(null);
+  const { isRunning, botUsername, group } = state.notifications;
+  const inviteUrl = botUsername && `https://t.me/${botUsername}?startgroup=connect`;
+  return (
+    <section className="flex flex-col gap-3 rounded-[1.75rem] bg-mist p-5">
+      <h2 className="text-xl font-bold">{a.notifications}</h2>
+      {!isRunning && <p className="font-semibold text-bad">{a.notRunning}</p>}
+      {group ? (
+        <>
+          <p className="break-words">{a.group(group.title)}</p>
+          <Field label={a.groupLanguage}>{(id) => (
+            <select id={id} className={`${fieldClass} max-w-60`} value={group.locale} onChange={async (e) => setError(await run({ action: "saveGroupLocale", locale: e.target.value as Locale }))}>
+              <option value="ru">Русский</option>
+              <option value="ro">Română</option>
+            </select>
+          )}</Field>
+        </>
+      ) : (
+        <>
+          <p>{a.noGroup}</p>
+          {inviteUrl && (
+            <a
+              href={inviteUrl} target="_blank" rel="noreferrer" className={`${primaryClass} inline-flex items-center self-start`}
+              onClick={(event) => {
+                const telegram = getTelegram();
+                if (telegram?.initData) { event.preventDefault(); telegram.openTelegramLink(inviteUrl); }
+              }}
+            >
+              {a.connectGroup}
+            </a>
+          )}
+        </>
+      )}
+      {error && <p role="alert" className="text-bad">{error}</p>}
+      <p className="text-sm text-soft">{a.tickHint}</p>
+    </section>
   );
 }
 
@@ -123,6 +165,8 @@ export function Schedule({ state, locale, a, run }: Props) {
         )}
         {reopenError && <p role="alert" className="mt-2 text-bad">{reopenError}</p>}
       </section>
+
+      <Notifications state={state} a={a} run={run} />
 
       {slots.length === 0 && <p className="font-semibold">{a.noSlots}</p>}
       <div className="grid gap-4 md:grid-cols-2">
@@ -148,7 +192,6 @@ export function Schedule({ state, locale, a, run }: Props) {
       </div>
       {slots.length < 7 && <button type="button" className={`${primaryClass} self-start`} onClick={() => setEditing("new")}>{a.addSlot}</button>}
       <p className="text-sm text-soft">{a.scheduleHint}</p>
-      <p className="text-sm text-soft">{a.botPending}</p>
 
       {editing && (
         <SlotEditor

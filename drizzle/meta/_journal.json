@@ -15,6 +15,13 @@
       "when": 1798054776918,
       "tag": "0001_schedule_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798056754622,
+      "tag": "0002_notifications",
+      "breakpoints": true
     }
   ]
 }
