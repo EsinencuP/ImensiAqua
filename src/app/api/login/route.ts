@@ -1,7 +1,7 @@
 import { getDb } from "@/db";
 import { loginRequest } from "@/lib/contracts";
 import { parseBody, respond } from "@/server/http";
-import { endSession, expiredCookie, openSession, readSession, sessionCookie } from "@/server/panel";
+import { endSession, expiredCookie, openSession, readClient, readSession, sessionCookie } from "@/server/panel";
 
 const reply = (cookie: string) => Response.json({ ok: true }, { headers: { "Set-Cookie": cookie, "Cache-Control": "no-store" } });
 
@@ -9,7 +9,7 @@ const reply = (cookie: string) => Response.json({ ok: true }, { headers: { "Set-
 export function POST(request: Request) {
   return respond(async () => {
     const { password } = await parseBody(request, loginRequest);
-    return reply(sessionCookie(await openSession(await getDb(), password, new Date())));
+    return reply(sessionCookie(await openSession(await getDb(), password, readClient(request), new Date())));
   });
 }
 

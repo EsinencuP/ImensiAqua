@@ -84,6 +84,8 @@ function PersonEditor({ person, newcomer, state, a, run, onClose }: EditorProps)
         )}</Field>
       </div>
       {isBrowser ? <p className="text-sm text-soft">{a.telegramOnly}</p> : isMe && <p className="text-sm text-soft">{a.selfLockout}</p>}
+      {state.panel?.isReady && person?.role === "admin" && person.isActive
+        && (draft.role !== "admin" || !draft.isActive || telegramId !== String(person.telegramId)) && <p className="text-sm text-soft">{a.panelWillClose}</p>}
       {!isLocked && <Check label={a.personActive} checked={draft.isActive} onChange={(isActive) => set({ isActive })} />}
     </Editor>
   );

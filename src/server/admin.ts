@@ -6,7 +6,7 @@ import { isoWeekday, officeDate } from "@/lib/office-time";
 import { AppError } from "./errors";
 import type { TelegramUser } from "./init-data";
 import { findCurrentCycle, getLimits, saveResponse, toView, type Actor, type Employee } from "./ordering";
-import { hashPassword } from "./panel";
+import { setPassword } from "./panel";
 import { lockSchedule, planCycle, syncCycles } from "./schedule";
 
 export type Assignment = { employeeId: string; roomNumber: string; kind: "primary" | "backup" };
@@ -235,6 +235,8 @@ async function apply(tx: Db, employee: Actor, command: AdminCommand, now: Date):
         : await tx.insert(s.employees).values({ ...person, ...connection }).returning();
       if (!after) throw new AppError("invalid");
       await audit(after.id, before, after);
+      // A former administrator knows the panel password, so it must not keep working.
+      if (before?.role === "admin" && before.isActive && isAdminChange) await setPassword(tx, null);
       return command.placement ? place(tx, employee, after, command.placement, audit) : undefined;
     }
     case "answerForRoom": {
@@ -281,10 +283,7 @@ async function apply(tx: Db, employee: Actor, command: AdminCommand, now: Date):
     }
     case "setPanelPassword": {
       if (employee.id === null) throw new AppError("telegram_only");
-      const values = { panelPasswordHash: command.password && await hashPassword(command.password), loginAttempts: 0 };
-      await tx.insert(s.officeSettings).values({ id: 1, ...values }).onConflictDoUpdate({ target: s.officeSettings.id, set: values });
-      // A new password signs everyone out, which is how access is taken back.
-      await tx.delete(s.panelSessions);
+      await setPassword(tx, command.password);
       await audit(null, null, { isReady: Boolean(command.password) });
       return;
     }

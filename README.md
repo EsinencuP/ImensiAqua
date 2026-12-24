@@ -35,6 +35,6 @@ An administrator connects the office chat by adding the bot to it, or by sending
 
 Outside Telegram the site address opens the admin panel. It belongs to the office, not to a person: changes made there have no actor in the audit log. Everyone uses one password, which an administrator sets in Telegram (People, "Панель на сайте"). A new password signs every browser out.
 
-A sign-in becomes a 90-day session in a `__Host-` cookie. The database stores only a scrypt hash of the password and hashes of the sessions. After ten attempts in 15 minutes sign-in is paused for everyone; open sessions keep working. The panel cannot change its password or administrators, and only `/api/admin` accepts it.
+A sign-in becomes a 90-day session in a `__Host-` cookie. The database stores only a scrypt hash of the password and hashes of the sessions. A client address gets ten attempts in 15 minutes. When an administrator is removed or changed, the password is reset, because that person knows it. The panel cannot change its password or administrators, and only `/api/admin` accepts it.
 
 To see the panel this way in development, open `/?user=web`.

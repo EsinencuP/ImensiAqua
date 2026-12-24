@@ -8,7 +8,7 @@ import { adminCommand, type AdminCommand, type Person } from "@/lib/contracts";
 import { getAdminState, runAdminCommand } from "@/server/admin";
 import { AppError } from "@/server/errors";
 import { findEmployee, saveResponse, type Employee } from "@/server/ordering";
-import { assertSession, endSession, openSession, PANEL, readSession, sessionCookie } from "@/server/panel";
+import { assertSession, endSession, openSession, PANEL, readClient, readSession, sessionCookie } from "@/server/panel";
 
 const client = new PGlite();
 const db = drizzle(client, { schema: s }) as unknown as Db;
@@ -23,42 +23,62 @@ let admin: Employee;
 beforeAll(async () => { await migrate(drizzle(client), { migrationsFolder: "drizzle" }); });
 afterAll(() => client.close());
 beforeEach(async () => {
-  await client.exec("truncate employees, rooms, schedule_slots, cycles, office_settings, newcomers, panel_sessions, audit_log cascade");
+  await client.exec("truncate employees, rooms, schedule_slots, cycles, office_settings, newcomers, panel_sessions, login_attempts, audit_log cascade");
   await db.insert(s.employees).values([{ telegramId: 1, displayName: "Admin", role: "admin" }, { telegramId: 2, displayName: "Ana" }]);
   admin = await findEmployee(db, 1);
 });
 
 describe("panel password", () => {
   it("opens nothing until it is set, then only the right one works", async () => {
-    expect(await codeOf(openSession(db, PASSWORD, NOW))).toBe("unauthorized");
+    expect(await codeOf(openSession(db, PASSWORD, "home", NOW))).toBe("unauthorized");
     await setPassword(PASSWORD);
-    expect(await codeOf(openSession(db, "вода-в-офисе", NOW))).toBe("unauthorized");
-    expect(await codeOf(assertSession(db, await openSession(db, PASSWORD, NOW), NOW))).toBe("ok");
+    expect(await codeOf(openSession(db, "вода-в-офисе", "home", NOW))).toBe("unauthorized");
+    expect(await codeOf(assertSession(db, await openSession(db, PASSWORD, "home", NOW), NOW))).toBe("ok");
   });
   it("is limited to ten attempts in fifteen minutes, also when they come together", async () => {
     await setPassword(PASSWORD);
-    const codes = await Promise.all(Array.from({ length: 12 }, () => codeOf(openSession(db, "guess-guess", NOW))));
+    const codes = await Promise.all(Array.from({ length: 12 }, () => codeOf(openSession(db, "guess-guess", "home", NOW))));
     expect(codes.filter((code) => code === "unauthorized")).toHaveLength(10);
-    expect(await codeOf(openSession(db, PASSWORD, minutes(14)))).toBe("rate_limited");
-    expect(await codeOf(openSession(db, PASSWORD, minutes(16)))).toBe("ok");
+    expect(await codeOf(openSession(db, PASSWORD, "home", minutes(14)))).toBe("rate_limited");
+    expect(await codeOf(openSession(db, PASSWORD, "home", minutes(16)))).toBe("ok");
+  });
+  it("lets others in while one client is guessing without end", async () => {
+    await setPassword(PASSWORD);
+    for (let i = 0; i < 320; i += 1) await codeOf(openSession(db, "guess-guess", "stranger", NOW));
+    expect(await codeOf(openSession(db, PASSWORD, "home", NOW))).toBe("ok");
+    const request = (ip: string) => new Request("https://a.test", { headers: { "x-real-ip": ip } });
+    expect(readClient(request("2a01:4f8:1:2::1"))).toBe(readClient(request("2a01:4f8:1:2:9:9:9:9")));
+    expect(readClient(request("10.0.0.1"))).not.toBe(readClient(request("10.0.0.2")));
+  });
+  it.each([{ role: "employee" }, { isActive: false }, { telegramId: 10 }] as Partial<Person>[])("stops working when an administrator who knew it changes: %o", async (patch) => {
+    const second: Person = { telegramId: 9, displayName: "Second", role: "admin", locale: "ru", isActive: true };
+    const save = (id: string | null, person: Person) => runAdminCommand(db, admin, { action: "savePerson", id, person, placement: null }, NOW);
+    const id = (await save(null, second)).people.find((p) => p.telegramId === 9)!.id;
+    await setPassword(PASSWORD);
+    const session = await openSession(db, PASSWORD, "home", NOW);
+    await save(id, { ...second, displayName: "Renamed" });
+    expect(await codeOf(assertSession(db, session, NOW))).toBe("ok");
+    expect((await save(id, { ...second, ...patch })).panel).toEqual({ isReady: false, sessions: 0 });
+    expect(await codeOf(assertSession(db, session, NOW))).toBe("unauthorized");
+    expect(await codeOf(openSession(db, PASSWORD, "home", NOW))).toBe("unauthorized");
   });
   it("signs every browser out when it is changed or removed", async () => {
     await setPassword(PASSWORD);
-    const first = await openSession(db, PASSWORD, NOW);
+    const first = await openSession(db, PASSWORD, "home", NOW);
     await setPassword("another-password");
     expect(await codeOf(assertSession(db, first, NOW))).toBe("unauthorized");
-    expect(await codeOf(openSession(db, PASSWORD, NOW))).toBe("unauthorized");
-    const second = await openSession(db, "another-password", NOW);
+    expect(await codeOf(openSession(db, PASSWORD, "home", NOW))).toBe("unauthorized");
+    const second = await openSession(db, "another-password", "home", NOW);
     await setPassword(null);
     expect(await codeOf(assertSession(db, second, NOW))).toBe("unauthorized");
-    expect(await codeOf(openSession(db, "another-password", NOW))).toBe("unauthorized");
+    expect(await codeOf(openSession(db, "another-password", "home", NOW))).toBe("unauthorized");
   });
   it("must be long enough, is set only in Telegram by an administrator and is never stored or returned", async () => {
     expect(adminCommand.safeParse({ action: "setPanelPassword", password: "1234567" }).success).toBe(false);
     expect(await codeOf(run({ action: "setPanelPassword", password: PASSWORD }))).toBe("telegram_only");
     expect(await codeOf(runAdminCommand(db, await findEmployee(db, 2), { action: "setPanelPassword", password: PASSWORD }, NOW))).toBe("forbidden");
     await setPassword(PASSWORD);
-    const session = await openSession(db, PASSWORD, NOW);
+    const session = await openSession(db, PASSWORD, "home", NOW);
     const [office] = await db.select().from(s.officeSettings);
     const state = await getAdminState(db, admin, NOW);
     expect(state.panel).toEqual({ isReady: true, sessions: 1 });
@@ -72,7 +92,7 @@ describe("panel password", () => {
 describe("panel session", () => {
   it("lasts ninety days or until sign-out and travels in a protected cookie", async () => {
     await setPassword(PASSWORD);
-    const session = await openSession(db, PASSWORD, NOW);
+    const session = await openSession(db, PASSWORD, "home", NOW);
     expect(await codeOf(assertSession(db, session, minutes(89 * 1440)))).toBe("ok");
     expect(await codeOf(assertSession(db, session, minutes(91 * 1440)))).toBe("unauthorized");
     await endSession(db, session);

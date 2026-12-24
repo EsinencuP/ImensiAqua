@@ -138,6 +138,7 @@ export const officeSettings = pgTable("office_settings", {
   lastTickAt: timestamp("last_tick_at", { withTimezone: true }),
   /** scrypt, "salt:hash". Null keeps the panel on the website closed. */
   panelPasswordHash: text("panel_password_hash"),
+  /** Attempts of all clients together, see loginAttempts below for a single one. */
   loginAttempts: integer("login_attempts").notNull().default(0),
   loginWindowAt: timestamp("login_window_at", { withTimezone: true }),
 }, (t) => [check("office_settings_single_row", sql`${t.id} = 1`)]);
@@ -172,6 +173,13 @@ export const panelSessions = pgTable("panel_sessions", {
   tokenHash: text("token_hash").primaryKey(),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
   createdAt: createdAt(),
+});
+
+/** Recent sign-in attempts per client address. Only a hash of the address is kept, and only for a short time. */
+export const loginAttempts = pgTable("login_attempts", {
+  client: text("client").primaryKey(),
+  attempts: integer("attempts").notNull(),
+  windowAt: timestamp("window_at", { withTimezone: true }).notNull(),
 });
 
 /** Unused since the panel has a shared password; drop it in the next release. */

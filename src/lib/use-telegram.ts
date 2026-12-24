@@ -1,14 +1,27 @@
 import { useEffect, useRef } from "react";
 import { getTelegram } from "./client";
 
-/** Colleagues change shared data, so an open screen refreshes itself while it is visible. */
 const REFRESH_MS = 30_000;
+/** A screen left open all day would keep the database awake and use up its monthly free hours. */
+const IDLE_MS = 10 * 60_000;
+const ACTIVITY = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
+
+/** Colleagues change shared data, so an open screen refreshes itself while somebody is using it. */
 export function useRefresh(load: () => Promise<unknown>) {
   useEffect(() => {
-    const refresh = () => { if (document.visibilityState === "visible") void load(); };
+    let usedAt = Date.now();
+    const isIdle = () => Date.now() - usedAt > IDLE_MS;
+    const refresh = () => { if (document.visibilityState === "visible" && !isIdle()) void load(); };
+    const onReturn = () => { usedAt = Date.now(); refresh(); };
+    const onActivity = () => { if (isIdle()) onReturn(); else usedAt = Date.now(); };
     const timer = setInterval(refresh, REFRESH_MS);
-    document.addEventListener("visibilitychange", refresh);
-    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+    document.addEventListener("visibilitychange", onReturn);
+    for (const event of ACTIVITY) document.addEventListener(event, onActivity, { passive: true });
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onReturn);
+      for (const event of ACTIVITY) document.removeEventListener(event, onActivity);
+    };
   }, [load]);
 }
 
