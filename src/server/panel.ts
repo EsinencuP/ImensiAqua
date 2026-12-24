@@ -40,10 +40,23 @@ async function isPassword(password: string, stored: string): Promise<boolean> {
   return timingSafeEqual(await derive(password.normalize(), Buffer.from(salt, "hex"), 32), Buffer.from(hash, "hex"));
 }
 
-/** The address the hosting reports; clients cannot set it. One IPv6 user owns a whole /64 network. */
+/** One IPv6 user owns a whole /64 network, however its addresses are written. */
+function networkOf(address: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  if (mapped) return mapped[1]!;
+  if (!address.includes(":")) return address;
+  const [head = "", tail] = address.toLowerCase().split("::");
+  const groups = head ? head.split(":") : [];
+  if (tail !== undefined) {
+    const end = tail ? tail.split(":") : [];
+    groups.push(...Array<string>(Math.max(0, 8 - groups.length - end.length)).fill("0"), ...end);
+  }
+  return groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, "")).join(":");
+}
+
+/** The address the hosting reports; clients cannot set it. */
 export function readClient(request: Request): string {
-  const address = request.headers.get("x-real-ip") ?? "unknown";
-  return hashToken(address.includes(":") ? address.split(":").slice(0, 4).join(":") : address);
+  return hashToken(networkOf(request.headers.get("x-real-ip") ?? "unknown"));
 }
 
 /**

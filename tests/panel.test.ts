@@ -47,7 +47,11 @@ describe("panel password", () => {
     for (let i = 0; i < 320; i += 1) await codeOf(openSession(db, "guess-guess", "stranger", NOW));
     expect(await codeOf(openSession(db, PASSWORD, "home", NOW))).toBe("ok");
     const request = (ip: string) => new Request("https://a.test", { headers: { "x-real-ip": ip } });
-    expect(readClient(request("2a01:4f8:1:2::1"))).toBe(readClient(request("2a01:4f8:1:2:9:9:9:9")));
+    const same = (...ips: string[]) => new Set(ips.map((ip) => readClient(request(ip)))).size === 1;
+    expect(same("2a01:4f8:1:2::1", "2a01:4f8:1:2:9:9:9:9")).toBe(true);
+    expect(same("2a01:4f8::1", "2a01:4f8::a:b:c:d", "2A01:04F8:0:0000:1:2:3:4")).toBe(true);
+    expect(same("::ffff:10.0.0.1", "10.0.0.1")).toBe(true);
+    expect(same("2a01:4f8:0:1::1", "2a01:4f8:0:2::1")).toBe(false);
     expect(readClient(request("10.0.0.1"))).not.toBe(readClient(request("10.0.0.2")));
   });
   it.each([{ role: "employee" }, { isActive: false }, { telegramId: 10 }] as Partial<Person>[])("stops working when an administrator who knew it changes: %o", async (patch) => {
